@@ -1,4 +1,4 @@
-﻿Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $ErrorActionPreference = "Continue"
@@ -51,7 +51,7 @@ function New-Lbl($text, $x, $y, $w, $h) {
 }
 
 # Header & Quick Actions
-$title = New-Lbl "STAR MULTIMEDIA v2.0 — Local Service & Environment Control" 16 12 560 26
+$title = New-Lbl "STAR MULTIMEDIA v2.0 - Local Service & Environment Control" 16 12 560 26
 $title.Font = New-Object System.Drawing.Font("Segoe UI", 12, [System.Drawing.FontStyle]::Bold)
 $form.Controls.Add($title)
 
