@@ -630,6 +630,8 @@ public sealed class PlatformV2Controller : ControllerBase
 
         var gesture = RealTimeDetectionService.InferGestureFromLandmarkHeuristics(hand);
         var activated = _store.GestureDebouncer.Process(gesture.Type, gesture.Confidence);
+        if (activated != null)
+            _store.LatestActivatedGesture = (activated, DateTime.UtcNow);
         var matchedProfile = activated != null
             ? _store.GestureProfiles.Values.FirstOrDefault(p => p.GestureLabel.Equals(activated, StringComparison.OrdinalIgnoreCase))
             : null;
@@ -640,6 +642,15 @@ public sealed class PlatformV2Controller : ControllerBase
             activatedGesture = activated,
             activatedCommand = matchedProfile?.Command
         });
+    }
+
+    [HttpGet("gestures/latest")]
+    public IActionResult GetLatestGesture()
+    {
+        var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        var (g, at) = _store.LatestActivatedGesture;
+        return Ok(new { gesture = g, activatedAtUtc = at });
     }
 
     // ==================== PHASE 10: STAR SAFETY MONITOR ====================

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "STAR Gesture Browser Control",
+  "version": "1.0.0",
+  "description": "Control browser scrolling, tabs, and zoom using STAR SENTINEL hand gestures.",
+  "permissions": ["activeTab", "tabs", "scripting", "storage"],
+  "host_permissions": ["http://localhost:5078/*", "http://127.0.0.1:5078/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "STAR Gesture Control"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
