@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="star-api-base" content="@configuredApiBase" />
-    <title>@ViewData["Title"] - STAR COMMAND CENTER 3.0</title>
+    <title>@ViewData["Title"] - STAR SENTINEL</title>
     <script>
         (function () {
             try {
@@ -46,26 +46,18 @@
         <aside class="star-sidebar" aria-label="Module navigation">
             <a class="star-brand" href="/Dashboard">
                 <span class="star-brand-dot" aria-hidden="true"></span>
-                <span class="star-brand-text">STAR <span style="color:var(--accent);">3.0</span></span>
+                <span class="star-brand-text">STAR <span style="color:var(--accent);">SENTINEL</span></span>
             </a>
 
-            <div class="star-nav-section">Operations</div>
+            <div class="star-nav-section">Platform</div>
             <a class="star-nav-link" data-nav-match="/Dashboard" href="/Dashboard"><span class="star-nav-icon" aria-hidden="true">◈</span><span class="star-nav-label">Dashboard</span></a>
-            <a class="star-nav-link" data-nav-match="/STARVision" href="/STARVision"><span class="star-nav-icon" aria-hidden="true">◎</span><span class="star-nav-label">STAR Vision</span></a>
+            <a class="star-nav-link" data-nav-match="/VisionAI" href="/VisionAI"><span class="star-nav-icon" aria-hidden="true">◎</span><span class="star-nav-label">Vision AI</span></a>
+            <a class="star-nav-link" data-nav-match="/FaceIntelligence" href="/FaceIntelligence"><span class="star-nav-icon" aria-hidden="true">◉</span><span class="star-nav-label">Face Intelligence</span></a>
             <a class="star-nav-link" data-nav-match="/DocumentAI" href="/DocumentAI"><span class="star-nav-icon" aria-hidden="true">▤</span><span class="star-nav-label">Document AI</span></a>
-            <a class="star-nav-link" data-nav-match="/GestureControl" href="/GestureControl"><span class="star-nav-icon" aria-hidden="true">✋</span><span class="star-nav-label">Gesture Control</span></a>
-            <a class="star-nav-link" data-nav-match="/SafetyMonitor" href="/SafetyMonitor"><span class="star-nav-icon" aria-hidden="true">⛨</span><span class="star-nav-label">Safety Monitor</span></a>
-            <a class="star-nav-link" data-nav-match="/EventCenter" href="/EventCenter"><span class="star-nav-icon" aria-hidden="true">⚡</span><span class="star-nav-label">Event Center</span></a>
-
-            <div class="star-nav-section">Intelligence</div>
-            <a class="star-nav-link" data-nav-match="/AIResearchLab" href="/AIResearchLab"><span class="star-nav-icon" aria-hidden="true">⚗</span><span class="star-nav-label">AI Research Lab</span></a>
-            <a class="star-nav-link" data-nav-match="/Analytics" href="/Analytics"><span class="star-nav-icon" aria-hidden="true">◔</span><span class="star-nav-label">Analytics</span></a>
+            <a class="star-nav-link" data-nav-match="/SecurityMonitor" href="/SecurityMonitor"><span class="star-nav-icon" aria-hidden="true">⛨</span><span class="star-nav-label">Security Monitor</span></a>
+            <a class="star-nav-link" data-nav-match="/InvestigationHub" href="/InvestigationHub"><span class="star-nav-icon" aria-hidden="true">⚡</span><span class="star-nav-label">Investigation Hub</span></a>
+            <a class="star-nav-link" data-nav-match="/AILab" href="/AILab"><span class="star-nav-icon" aria-hidden="true">⚗</span><span class="star-nav-label">AI Lab</span></a>
             <a class="star-nav-link" data-nav-match="/Settings" href="/Settings"><span class="star-nav-icon" aria-hidden="true">⚙</span><span class="star-nav-label">Settings</span></a>
-
-            <div class="star-nav-section">Classic</div>
-            <a class="star-nav-link" data-nav-match="/SceneAnalysis" href="/SceneAnalysis"><span class="star-nav-icon" aria-hidden="true">▣</span><span class="star-nav-label">Scene Analysis</span></a>
-            <a class="star-nav-link" data-nav-match="/ModelCanvas" href="/ModelCanvas"><span class="star-nav-icon" aria-hidden="true">◫</span><span class="star-nav-label">Model Canvas</span></a>
-            <a class="star-nav-link" data-nav-match="/DetectionView" href="/DetectionView"><span class="star-nav-icon" aria-hidden="true">◉</span><span class="star-nav-label">Live Tracking</span></a>
         </aside>
 
         <div class="star-main-col">
@@ -117,9 +109,9 @@
 
     <nav class="star-bottom-nav" aria-label="Mobile navigation">
         <a class="star-bottom-link" data-nav-match="/Dashboard" href="/Dashboard"><span>◈</span><span>Home</span></a>
-        <a class="star-bottom-link" data-nav-match="/STARVision" href="/STARVision"><span>◎</span><span>Vision</span></a>
+        <a class="star-bottom-link" data-nav-match="/VisionAI" href="/VisionAI"><span>◎</span><span>Vision</span></a>
         <a class="star-bottom-link" data-nav-match="/DocumentAI" href="/DocumentAI"><span>▤</span><span>Docs</span></a>
-        <a class="star-bottom-link" data-nav-match="/SafetyMonitor" href="/SafetyMonitor"><span>⛨</span><span>Safety</span></a>
+        <a class="star-bottom-link" data-nav-match="/SecurityMonitor" href="/SecurityMonitor"><span>⛨</span><span>Security</span></a>
         <button id="starMobileMoreBtn" type="button" class="star-bottom-link" aria-label="Open full menu"><span>☰</span><span>More</span></button>
     </nav>
 
@@ -154,17 +146,18 @@
 
             // Global module search (Ctrl+K)
             const routes = [
-                { label: 'Dashboard — Operations Center', href: '/Dashboard' },
-                { label: 'STAR Vision — Image, Video & Cameras', href: '/STARVision' },
-                { label: 'Document AI — OCR, Compare & Export', href: '/DocumentAI' },
-                { label: 'Gesture Control — Calibration & Profiles', href: '/GestureControl' },
-                { label: 'Safety Monitor — Zones & Advisory Alerts', href: '/SafetyMonitor' },
-                { label: 'AI Research Lab — Benchmarks & Models', href: '/AIResearchLab' },
-                { label: 'Analytics — Trends & Logs', href: '/Analytics' },
-                { label: 'Settings — Themes, Auth & Diagnostics', href: '/Settings' },
-                { label: 'Classic: Scene Analysis', href: '/SceneAnalysis' },
-                { label: 'Classic: Model Canvas', href: '/ModelCanvas' },
-                { label: 'Classic: Live Tracking', href: '/DetectionView' }
+                { label: 'Dashboard — System Overview & Quick Actions', href: '/Dashboard' },
+                { label: 'Vision AI — Image, Video, Live Camera, Scene, Tracking', href: '/VisionAI' },
+                { label: 'Face Intelligence — Registration, Detection, Verification', href: '/FaceIntelligence' },
+                { label: 'Document AI — OCR Scanner, Batch, Analysis, Compare, Library', href: '/DocumentAI' },
+                { label: 'Security Monitor — Live, Safety Zones, Alerts, Incidents', href: '/SecurityMonitor' },
+                { label: 'Investigation Hub — Cases, Evidence, Timeline, STAR Assistant, Reports', href: '/InvestigationHub' },
+                { label: 'AI Lab — Models, Performance, Analytics, Gesture Control, Diagnostics', href: '/AILab' },
+                { label: 'Settings — General, AI Config, Performance, Security, Connections, System', href: '/Settings' },
+                { label: 'Event Center (Direct)', href: '/EventCenter' },
+                { label: 'Scene Analysis (Live Canvas)', href: '/SceneAnalysis' },
+                { label: 'Model Canvas (Live Hands & YOLO)', href: '/ModelCanvas' },
+                { label: 'Live Tracking', href: '/DetectionView' }
             ];
             const searchInput = document.getElementById('starGlobalSearch');
             const searchResults = document.getElementById('starSearchResults');

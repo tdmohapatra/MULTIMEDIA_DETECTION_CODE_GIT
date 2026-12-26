@@ -1,0 +1,123 @@
+@{
+    ViewData["Title"] = "Investigation Hub";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>Investigation Hub</h1>
+        <p class="text-muted small mb-0">Case management, evidence tracking, chronological timeline, evidence-grounded STAR AI Assistant, and reports.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a id="ihCsv" class="btn btn-outline-info btn-sm" target="_blank" href="#">Export Report CSV</a>
+        <a id="ihJson" class="btn btn-outline-secondary btn-sm" target="_blank" href="#">Export JSON</a>
+    </div>
+</div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#ihAssistant" type="button">STAR AI Assistant</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ihCases" type="button">Cases</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ihTimeline" type="button">Timeline</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ihEvidence" type="button">Evidence</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#ihReports" type="button">Reports</button></li>
+</ul>
+
+<div class="tab-content">
+    <div class="tab-pane fade show active" id="ihAssistant">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">STAR AI Assistant (Evidence-Grounded)</h2>
+            <p class="small text-muted mb-2">Answers strictly from live STAR telemetry and recorded incidents. Local Ollama integration is optional and disabled by default.</p>
+            <form id="ihCopForm" class="input-group input-group-sm mb-3" style="max-width:640px;">
+                <input id="ihCopInput" class="form-control" placeholder="Ask: Show open alerts, What cameras are online, Top detections…" required />
+                <button class="btn btn-primary" type="submit">Ask</button>
+            </form>
+            <div id="ihCopOut" class="small"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="ihCases">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Investigation Cases</h2>
+            <form id="ihCaseForm" class="d-flex gap-2 flex-wrap mb-3">
+                <input id="ihCaseId" class="form-control form-control-sm" style="max-width:140px;" placeholder="CASE-001" required />
+                <input id="ihCaseTitle" class="form-control form-control-sm" style="max-width:260px;" placeholder="Case description" required />
+                <button type="submit" class="btn btn-outline-info btn-sm">Create Case</button>
+            </form>
+            <div id="ihCaseList" class="small"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="ihTimeline">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Incident &amp; Event Timeline</h2>
+            <div id="ihTimelineList" class="small"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="ihEvidence">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Evidence &amp; Artifacts</h2>
+            <div class="star-state">Uploaded document SHA-256 hashes and detection snapshots are stored via <code>LocalFileStorageService</code> outside <code>wwwroot</code>.</div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="ihReports">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Operations &amp; Incident Reports</h2>
+            <p class="small text-muted">Export real monitoring period totals, open/acknowledged/resolved incidents, and model limitations.</p>
+            <a id="ihRepBtn" class="btn btn-primary btn-sm" target="_blank" href="#">Download CSV Report</a>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const base = StarClient.getApiBase();
+    document.getElementById('ihCsv').href = `${base}/api/v2/reports/summary?format=csv`;
+    document.getElementById('ihRepBtn').href = `${base}/api/v2/reports/summary?format=csv`;
+    document.getElementById('ihJson').href = `${base}/api/v2/reports/summary?format=json`;
+
+    const cases = [];
+    const caseList = document.getElementById('ihCaseList');
+    const timelineList = document.getElementById('ihTimelineList');
+
+    function renderCases() {
+        caseList.innerHTML = cases.length
+            ? cases.map(c => `<div class="py-2 border-bottom" style="border-color:var(--border)!important;"><strong>${StarClient.esc(c.id)}</strong> · ${StarClient.esc(c.title)} <span class="badge bg-info text-dark">Open</span></div>`).join('')
+            : StarClient.emptyHtml('No investigation cases created in this session.');
+    }
+
+    document.getElementById('ihCaseForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        cases.unshift({ id: document.getElementById('ihCaseId').value.trim(), title: document.getElementById('ihCaseTitle').value.trim() });
+        document.getElementById('ihCaseForm').reset();
+        renderCases();
+    });
+
+    document.getElementById('ihCopForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const out = document.getElementById('ihCopOut');
+        out.innerHTML = StarClient.loadingHtml('Querying authorized telemetry…');
+        try {
+            const res = await StarClient.post('/api/v2/copilot/ask', { question: document.getElementById('ihCopInput').value.trim() });
+            out.innerHTML = `<div class="p-3 rounded border" style="background:var(--bg-soft);border-color:var(--border)!important;">
+                <div class="fw-semibold mb-1">${StarClient.esc(res.answer)}</div>
+                <div class="text-muted">${StarClient.esc(res.disclaimer)} · Evidence items: ${res.evidence?.length ?? 0}</div>
+            </div>`;
+        } catch (err) { out.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    (async () => {
+        timelineList.innerHTML = StarClient.skeletonHtml(3);
+        try {
+            const ev = await StarClient.get('/api/v2/events');
+            timelineList.innerHTML = ev.items?.length
+                ? ev.items.slice(0, 20).map(i => `<div class="py-1 border-bottom" style="border-color:var(--border)!important;"><strong>${new Date(i.lastSeenUtc).toLocaleTimeString()}</strong> · ${StarClient.esc(i.zoneName)} · ${StarClient.esc(i.eventType)} (${StarClient.esc(i.status)})</div>`).join('')
+                : StarClient.emptyHtml('No incidents recorded yet.');
+        } catch (err) { timelineList.innerHTML = StarClient.errorHtml(err); }
+    })();
+
+    renderCases();
+})();
+</script>
+}

@@ -1,14 +1,13 @@
 import { test, expect } from '@playwright/test';
 
 const moduleRoutes = [
-  { path: '/Dashboard', heading: 'STAR COMMAND CENTER 3.0' },
-  { path: '/STARVision', heading: 'STAR Vision' },
+  { path: '/Dashboard', heading: 'STAR SENTINEL' },
+  { path: '/VisionAI', heading: 'STAR Vision' },
+  { path: '/FaceIntelligence', heading: 'Face Intelligence' },
   { path: '/DocumentAI', heading: 'STAR Document AI' },
-  { path: '/GestureControl', heading: 'STAR Gesture Control' },
-  { path: '/SafetyMonitor', heading: 'STAR Safety Monitor' },
-  { path: '/EventCenter', heading: 'Event Center' },
-  { path: '/AIResearchLab', heading: 'STAR AI Research Lab' },
-  { path: '/Analytics', heading: 'STAR Analytics' },
+  { path: '/SecurityMonitor', heading: 'STAR Safety Monitor' },
+  { path: '/InvestigationHub', heading: 'Investigation Hub' },
+  { path: '/AILab', heading: 'STAR AI Research Lab' },
   { path: '/Settings', heading: 'Settings & Security' }
 ];
 

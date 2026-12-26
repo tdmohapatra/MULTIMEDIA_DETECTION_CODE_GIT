@@ -21,8 +21,13 @@ public sealed class PlatformController : Controller
     public IActionResult Dashboard() { SetApiBase(); return View(); }
 
     [HttpGet("/STARVision")]
+    [HttpGet("/VisionAI")]
     [HttpGet("/Platform/Vision")]
     public IActionResult Vision() { SetApiBase(); return View(); }
+
+    [HttpGet("/FaceIntelligence")]
+    [HttpGet("/Platform/FaceIntelligence")]
+    public IActionResult FaceIntelligence() { SetApiBase(); return View(); }
 
     [HttpGet("/DocumentAI")]
     [HttpGet("/Platform/DocumentAi")]
@@ -33,14 +38,20 @@ public sealed class PlatformController : Controller
     public IActionResult GestureControl() { SetApiBase(); return View(); }
 
     [HttpGet("/SafetyMonitor")]
+    [HttpGet("/SecurityMonitor")]
     [HttpGet("/Platform/SafetyMonitor")]
     public IActionResult SafetyMonitor() { SetApiBase(); return View(); }
+
+    [HttpGet("/InvestigationHub")]
+    [HttpGet("/Platform/InvestigationHub")]
+    public IActionResult InvestigationHub() { SetApiBase(); return View(); }
 
     [HttpGet("/EventCenter")]
     [HttpGet("/Platform/EventCenter")]
     public IActionResult EventCenter() { SetApiBase(); return View(); }
 
     [HttpGet("/AIResearchLab")]
+    [HttpGet("/AILab")]
     [HttpGet("/Platform/ResearchLab")]
     public IActionResult ResearchLab() { SetApiBase(); return View(); }
 

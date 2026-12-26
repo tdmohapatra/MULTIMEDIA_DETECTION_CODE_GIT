@@ -1,0 +1,120 @@
+@{
+    ViewData["Title"] = "Face Intelligence";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>Face Intelligence</h1>
+        <p class="text-muted small mb-0">Consent-based face registration, YuNet face detection, 1:1 verification workflow, and audit review.</p>
+    </div>
+</div>
+
+<div class="star-advisory-banner mb-3">
+    <strong>Privacy &amp; Compliance Notice:</strong> Unrestricted public surveillance identification is disabled. Face detection uses YuNet bounding boxes only; 1:1 identity embedding matching requires adding <code>face_recognition_sface_2021dec.onnx</code> and documented human review.
+</div>
+
+<ul class="nav nav-tabs mb-3" role="tablist">
+    <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#fiDetect" type="button">Face Detection</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#fiRegister" type="button">Face Registration</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#fiVerify" type="button">Identity Verification</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#fiRegistry" type="button">Identity Registry</button></li>
+    <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#fiReview" type="button">Recognition Review</button></li>
+</ul>
+
+<div class="tab-content">
+    <div class="tab-pane fade show active" id="fiDetect">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">YuNet Face Detection (No Automatic Identification)</h2>
+            <form id="fiDetectForm" class="d-flex gap-2 flex-wrap align-items-center mb-3">
+                <input id="fiDetectFile" type="file" accept="image/*" class="form-control form-control-sm" style="max-width:320px;" required />
+                <button type="submit" class="btn btn-primary btn-sm">Detect Faces</button>
+            </form>
+            <div id="fiDetectOut" class="small"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="fiRegister">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Authorized Face Registration (Consent Required)</h2>
+            <form id="fiRegForm" class="row g-2" style="max-width:560px;">
+                <div class="col-sm-6"><input id="fiRegId" class="form-control form-control-sm" placeholder="Identity ID (e.g. EMP-104)" required /></div>
+                <div class="col-sm-6"><input id="fiRegName" class="form-control form-control-sm" placeholder="Full Name" required /></div>
+                <div class="col-12">
+                    <div class="form-check small">
+                        <input id="fiConsent" class="form-check-input" type="checkbox" required />
+                        <label class="form-check-label" for="fiConsent">Documented consent / legal basis recorded</label>
+                    </div>
+                </div>
+                <div class="col-12"><button type="submit" class="btn btn-outline-info btn-sm">Register Profile (Local Session)</button></div>
+            </form>
+            <div id="fiRegOut" class="small mt-2"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="fiVerify">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">1:1 Identity Verification</h2>
+            <div class="star-state">SFace ONNX embedding model (<code>face_recognition_sface_2021dec.onnx</code>) is not bundled in <code>Uploads/models/</code>. Place the model to enable 1:1 cosine similarity scoring with mandatory human review.</div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="fiRegistry">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Registered Identities</h2>
+            <div id="fiRegList" class="small"></div>
+        </div>
+    </div>
+
+    <div class="tab-pane fade" id="fiReview">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Verification Audit Log</h2>
+            <div class="star-state">No verification attempts recorded yet.</div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const profiles = [];
+    const regList = document.getElementById('fiRegList');
+
+    function renderRegistry() {
+        regList.innerHTML = profiles.length
+            ? profiles.map((p, i) => `<div class="d-flex justify-content-between py-2 border-bottom" style="border-color:var(--border)!important;">
+                <div><strong>${StarClient.esc(p.id)}</strong> · ${StarClient.esc(p.name)} <span class="badge bg-success">Consent Recorded</span></div>
+                <button type="button" class="btn btn-outline-danger btn-sm py-0" data-del="${i}">Delete</button>
+            </div>`).join('')
+            : StarClient.emptyHtml('No authorized profiles registered in this session.');
+        regList.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+            profiles.splice(Number(b.dataset.del), 1);
+            renderRegistry();
+        }));
+    }
+
+    document.getElementById('fiDetectForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const out = document.getElementById('fiDetectOut');
+        const file = document.getElementById('fiDetectFile').files[0];
+        if (!file) return;
+        out.innerHTML = StarClient.loadingHtml('Running YuNet face detection…');
+        try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const res = await StarClient.upload('/api/v2/vision/analyze-image', fd);
+            out.innerHTML = `<div><strong>Faces detected:</strong> ${res.faces ?? 0} · <strong>Pipeline:</strong> ${StarClient.esc(res.pipeline || '—')}</div>`;
+        } catch (err) { out.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    document.getElementById('fiRegForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        profiles.push({ id: document.getElementById('fiRegId').value.trim(), name: document.getElementById('fiRegName').value.trim() });
+        document.getElementById('fiRegOut').innerHTML = '<span class="text-success">Profile added to local session registry.</span>';
+        document.getElementById('fiRegForm').reset();
+        renderRegistry();
+    });
+
+    renderRegistry();
+})();
+</script>
+}
