@@ -1,0 +1,116 @@
+name: STAR MULTIMEDIA v2 CI (.NET 10)
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: star-v2-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet-build-test-smoke:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore solution and tests
+        run: |
+          dotnet restore "TDM_MULTIMEDIA DOTNET CORE/ImgToText.sln"
+          dotnet restore "tests/STAR.Tests/STAR.Tests.csproj"
+
+      - name: Build API (Release)
+        run: dotnet build "TDM_MULTIMEDIA DOTNET CORE/ImgToText/STAR_MUTIMEDIA.csproj" --configuration Release --no-restore
+
+      - name: Build UI (Release)
+        run: dotnet build "TDM_MULTIMEDIA DOTNET CORE/ImgToText_UI/ImgToText_UI.csproj" --configuration Release --no-restore
+
+      - name: Build Tests (Release)
+        run: dotnet build "tests/STAR.Tests/STAR.Tests.csproj" --configuration Release --no-restore
+
+      - name: Run xUnit tests
+        run: dotnet test "tests/STAR.Tests/STAR.Tests.csproj" --configuration Release --no-build --logger "trx;LogFileName=star-tests.trx" --results-directory "TestResults"
+
+      - name: Vulnerable package audit (advisory)
+        continue-on-error: true
+        run: dotnet list "TDM_MULTIMEDIA DOTNET CORE/ImgToText.sln" package --vulnerable --include-transitive
+
+      - name: Start API for smoke checks
+        run: |
+          $apiDir = Resolve-Path "TDM_MULTIMEDIA DOTNET CORE/ImgToText"
+          $apiDll = Join-Path $apiDir "bin/Release/net10.0/STAR_MUTIMEDIA.dll"
+          $env:ASPNETCORE_ENVIRONMENT = "Development"
+          $p = Start-Process -FilePath "dotnet" -ArgumentList @("`"$apiDll`"", "--urls", "http://localhost:5078") -WorkingDirectory $apiDir -PassThru
+          Set-Content -Path "api.pid" -Value $p.Id
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $h = Invoke-WebRequest -Uri "http://localhost:5078/api/detection/health" -UseBasicParsing -TimeoutSec 3
+              if ($h.StatusCode -eq 200) { break }
+            } catch {
+              Start-Sleep -Milliseconds 500
+            }
+          }
+
+      - name: Verify API smoke endpoints
+        run: |
+          $health = Invoke-WebRequest -Uri "http://localhost:5078/api/detection/health" -UseBasicParsing -TimeoutSec 15
+          if ($health.StatusCode -ne 200) { throw "Health failed: $($health.StatusCode)" }
+          try {
+            $ready = Invoke-WebRequest -Uri "http://localhost:5078/ready" -UseBasicParsing -TimeoutSec 15
+            $readyStatus = [int]$ready.StatusCode
+          } catch {
+            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+              $readyStatus = [int]$_.Exception.Response.StatusCode
+            } else {
+              throw
+            }
+          }
+          if ($readyStatus -ne 200 -and $readyStatus -ne 503) { throw "Ready failed: $readyStatus" }
+
+      - name: Stop API process
+        if: always()
+        run: |
+          if (Test-Path "api.pid") {
+            $apiProcessId = Get-Content "api.pid"
+            if ($apiProcessId) {
+              Stop-Process -Id $apiProcessId -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: star-v2-dotnet-test-results
+          path: TestResults/
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

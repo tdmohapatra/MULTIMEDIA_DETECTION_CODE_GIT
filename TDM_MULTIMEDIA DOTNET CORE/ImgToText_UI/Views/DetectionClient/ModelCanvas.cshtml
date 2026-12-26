@@ -184,6 +184,7 @@
 </div>
 
 @section Scripts {
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.7/signalr.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
 <script src="~/js/sceneSharedClient.js"></script>
 <script>
@@ -741,6 +742,7 @@
             timestamp: Date.now(),
             imageData: capture.toDataURL('image/jpeg', 0.58),
             processingMode: 'scene',
+            returnAnnotatedImage: false,
             sceneOptions: payloadOptions(),
             clientHands: mcFHand.checked ? latestClientHands : []
         };

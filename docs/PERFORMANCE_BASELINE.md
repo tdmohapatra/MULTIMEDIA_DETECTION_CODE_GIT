@@ -1,0 +1,78 @@
+# STAR MULTIMEDIA v2.0 — Performance Baseline (Phase 0 Measured)
+
+> **Date Measured:** `2026-12-26`  
+> **Baseline Build:** Commit `74d79b9`, `STAR_MUTIMEDIA.dll` (`Release`, `net8.0`, running on `.NET 10.0.302` host runtime), `ASPNETCORE_ENVIRONMENT=Development`  
+> **Hardware:** AMD Ryzen 5 5600H (6C / 12T) · `23.3 GB` RAM · NVIDIA GeForce GTX 1650 (`4096 MiB`, driver `581.83`) + AMD Radeon Graphics (`0.5 GB`)  
+> **Input Fixture:** `wwwroot/uploads/camera_capture_20251008_230615.png` (`1280×720` PNG, base64-encoded JSON POST)  
+> **Settings:** `enableFrameRateControl=false`, `enableRoiScheduling=false`, `enableAdaptiveProcessing=false`, `enableTextDetection=false`, `enableHandDetection=false`, 2 warmup frames + `n=10` measured frames per case.
+
+---
+
+## 1. Live Measured Results (`2026-12-26`)
+
+### Standard API Latency
+| Endpoint | Server-Side `elapsedMs` (JSONL Log, 8 samples) | Client-Side Avg (PowerShell `Invoke-WebRequest`, 20 calls) | Notes |
+|---|---:|---:|---|
+| `GET /api/detection/health` (Dev, InMemory session) | **`0.19 – 0.42 ms`** | `126.64 ms` | Client avg dominated by PowerShell 5.1 `Invoke-WebRequest` overhead |
+| `GET /api/detection/health` (Prod, **no Redis running**) | **~`5,990 ms`** | **~`6,000 ms`** | **`BUG-04`:** Blocked inside `RedisCache.GetAndRefreshAsync` (`ConnectTimeout`) |
+| `GET /ready` (Dev, all 4 assets present) | `200 OK` | `~655 ms` (incl. cold client) | Returns `{"status":"Ready"}` |
+
+### Real-Time Frame Processing (Server `stageTimings`, `n=10` post-warmup)
+
+| Mode | Provider | Actual Pipeline | Avg `totalMs` | P50 `ms` | P95 `ms` | P99 `ms` | Est. FPS | `decode` | `detect` | `render` | `post` | Status vs. Target (`15–24 FPS`) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `standard` | `opencl` | `disabled` (YuNet+Move) | **`84.3 ms`** | `87.9` | `96.9` | `96.9` | **`11.86`** | `6.7` | `71.4` | `5.4` | `0.1` | Below target |
+| `yolo416` | `opencl` | **`face` (YOLO FAILED!)** | `81.2 ms` | `77.6` | `96.3` | `96.3` | `12.31` | `6.5` | `67.3` | `6.7` | `0.0` | **INVALID (`BUG-01`: static `640×640` ONNX!)** |
+| `yolo512` | `opencl` | **`face` (YOLO FAILED!)** | `80.5 ms` | `81.1` | `93.1` | `93.1` | `12.43` | `6.7` | `67.4` | `5.7` | `0.1` | **INVALID (`BUG-01`: static `640×640` ONNX!)** |
+| `yolo640` | `opencl` | `yolo+face` | **`1,878.5 ms`** | **`2,537.7`** | **`4,035.5`** | **`4,035.5`** | **`0.53`** | `59.9` | `1,773.0` | `40.4` | `0.3` | **Severe regression (`BUG-02`)** |
+
+### Process Memory Observation
+| Snapshot Source | Reported By | Timestamp (UTC) | Working Set (`MB`) |
+|---|---|---|---:|
+| `background` (startup) | `GET /api/system/memory` → **`latest`** *(WRONG — FIFO bug `BUG-06`!)* | `18:18:17Z` | **`65.9 MB`** |
+| `manual` (post-benchmark) | `GET /api/system/memory` → **`recent[0]`** *(ACTUAL latest)* | `18:19:09Z` | **`457.8 MB`** (+391.9 MB) |
+
+---
+
+## 2. Historical Repo Artifacts (Pre-Baseline Reference)
+
+| Artifact | Date | Scope | Key Numbers |
+|---|---|---|---|
+| `Uploads/frame-logs/three-detection-report-20260414-193350.json` | `2026-04-14` | Pre-`965d288` (legacy `cat_cascade`, 24 images) | `standard`: `367.13 ms` (`2.72 FPS`); `scene-ssd`: `657.61 ms` (`1.52 FPS`); `scene-yolo`: `894.34 ms` (`1.12 FPS`) |
+| `Uploads/models/yolo-best-profile.json` | `2026-04-14` | YOLO-only sweep (24 images, `640px`, NMS `0.45`) | Best threshold `0.40`: `83.24 ms` (`12.01 FPS`), `2` person detections |
+| `Uploads/frame-logs/ui-e1b7f00b.log` | `2026-07-19Z` | Live webcam session (`640×360` typical) | Non-YOLO frames: `56–64 ms`; YOLO frames: `385–405 ms` steady-state (first `593.80 ms`, final spike `2,523.12 ms`) |
+
+---
+
+## 3. Target vs. Measured Gap Analysis
+
+| Metric | Target (`v2.0`) | Measured (`Phase 0`) | Gap / Notes |
+|---|---|---|---|
+| Standard API (`GET /health`, no Redis outage) | `P95 <= 100 ms` | **`0.19 – 0.42 ms`** (server) | **Meets** in Dev; **Fails** (`~6,000 ms`) in Prod without Redis |
+| AI Detection (single camera, YOLO `640`) | `15–24 FPS` (`41–66 ms`) | **`0.53 FPS`** (`1,878.5 ms` avg under OpenCL) | **35× slower than target!** OpenCL device/driver issue suspected |
+| AI Detection (`standard` face+move, `1280×720`) | `15–24 FPS` | **`11.86 FPS`** (`84.3 ms` avg) | Needs optimization (resize before YuNet/render, skip JPEG re-encode) |
+| YOLO `416` / `512` | Functional & faster than `640` | **Silently failed** (`pipe=face`) | Static `640×640` ONNX requires dynamic export or distinct `.onnx` files |
+| Database indexed queries | `P95 <= 50 ms` | **Not yet measured** | SQL Server not wired yet (Phase 3) |
+| Queue pending frames / camera | `<= 1` latest-frame | **Unbounded** (only JS `inFlight` gate) | Server needs `BoundedChannel` (`DropOldest`, cap `1`) |
+| Multi-camera / OCR batch / 60-min endurance / CPU & GPU% | Baseline required | **Not yet measured** | Add repeatable C#/.NET + Python benchmark harness in Phase 1 / Phase 14 |
+
+> **Honesty Note:** `n=10` on a single `1280×720` PNG establishes an initial diagnostic signal (and caught `BUG-01`, `BUG-02`, `BUG-04`, `BUG-06` immediately), NOT a full statistical benchmark. Full `n >= 120` multi-image runs comparing `OpenCV CPU` vs `OpenCL` vs `ONNX Runtime CPU/DirectML/CUDA` are scheduled first in Phase 1.
+
+---
+
+## 4. Phase 1 Measured Results (`.NET 10.0.302`, `Inference:Provider=cpu`, `2026-12-26`)
+
+Same fixture (`camera_capture_20251008_230615.png`, `1280×720` PNG), Dev mode, 2 warmup + `n=20` measured frames per case, `enableRoiScheduling=false`, `enableFrameRateControl=false`:
+
+| Mode | Provider | Pipeline | `ImageData` Returned | Avg `ms` | P50 `ms` | P95 `ms` | Est. FPS | `decode` | `detect` | `render` | `post` | Delta vs. Phase 0 |
+|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `standard` | `cpu` | `disabled` | `False` | **`21.9`** | **`21.6`** | **`24.4`** | **`45.74`** | `6.5` | **`14.6`** | **`0.0`** | `0.0` | **`3.85×` faster** (`84.3 → 21.9 ms`)! |
+| `yolo416` | `cpu` | **`yolo+face`** | `False` | `1,149.5` | `1,383.1` | `4,819.3` | `0.87` | `63.8` | `1,075.0` | `0.0` | `0.1` | `BUG-01` fixed: explicit `YoloInputFallback=416->640;` |
+| `yolo640-noimg` | `cpu` | `yolo+face` | `False` | `854.5` | `411.7` | `2,261.9` | `1.17` | `58.4` | `792.3` | `0.0` | `0.1` | Lower working set (`282 MB` vs `458 MB`), still severe P95 tail |
+| `yolo640-img` | `cpu` | `yolo+face` | `True` | `487.3` | `127.2` | `2,338.2` | `2.05` | `23.9` | `443.9` | `17.1` | `0.1` | Severe bimodal variance (`p50=127 ms`, `p95=2.34 s`) |
+
+### Key Phase 1 Insights
+- **Major win on YuNet + motion (`standard`):** Switching off OpenCL + skipping JPEG re-encode dropped latency from `84.3 ms` (`11.86 FPS`) to **`21.9 ms` (`45.74 FPS`)** — exceeding the `15–24 FPS` target comfortably.
+- **Root cause narrowed on `yolo640`:** Even on `Target.CPU`, OpenCV's `CvDnn` YOLOv8n graph exhibits wild `2.2–4.8 s` P95 tail spikes AND stalls `decodeMs` (`6.5 → 58–63 ms`), pointing to **OpenCV DNN internal thread-pool contention / thermal throttling** rather than OpenCL alone. Moving YOLO inference to **ONNX Runtime (CPU AVX2 / DirectML / CUDA GTX 1650)** with `Cv2.SetNumThreads(...)` tuning is now the top performance priority for Phase 2 / Phase 5.
+- **`MemoryMonitoringService.GetLatest()` verified live:** `MEM_LATEST_SRC=manual WS_MB=282.0` matched `MEM_RECENT0_SRC=manual WS_MB=282.0`.
+- **`benchmark-realtime.ps1` verified:** Runs cleanly on Windows PowerShell 5.1 (`Frames: 10`, default scheduler active → `Avg: 19.73 ms`, `50.69 FPS` incl. scheduled skips).

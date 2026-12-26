@@ -395,15 +395,11 @@ namespace ImgToTextApp.Controllers
                     return BadRequest(new { success = false, error = "Text is required" });
                 }
 
-                // For PDF saving, implement this in your service
-                // For now, we'll save as TXT as a fallback
                 var fileName = $"extracted_text_{DateTime.Now:yyyyMMdd_HHmmss}.pdf";
                 var filePath = Path.Combine(uploadsPath, fileName);
 
-                // Simple PDF creation - you might want to use a proper PDF library
-                var pdfContent = $"%PDF-1.4\n1 0 obj\n<<\n/Type /Catalog\n/Pages 2 0 R\n>>\nendobj\n2 0 obj\n<<\n/Type /Pages\n/Kids [3 0 R]\n/Count 1\n>>\nendobj\n3 0 obj\n<<\n/Type /Page\n/Parent 2 0 R\n/Resources <<\n/Font <<\n/F1 4 0 R\n>>\n>>\n/MediaBox [0 0 612 792]\n/Contents 5 0 R\n>>\nendobj\n4 0 obj\n<<\n/Type /Font\n/Subtype /Type1\n/BaseFont /Helvetica\n>>\nendobj\n5 0 obj\n<<\n/Length 100\n>>\nstream\nBT\n/F1 12 Tf\n72 720 Td\n({EscapePdfString(request.Text)}) Tj\nET\nendstream\nendobj\nxref\n0 6\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \n0000000274 00000 n \n0000000382 00000 n \ntrailer\n<<\n/Size 6\n/Root 1 0 R\n>>\nstartxref\n492\n%%EOF";
-
-                System.IO.File.WriteAllText(filePath, pdfContent);
+                var pdfBytes = PdfDocumentBuilder.BuildTextPdf(request.Text);
+                System.IO.File.WriteAllBytes(filePath, pdfBytes);
 
                 return Json(new
                 {

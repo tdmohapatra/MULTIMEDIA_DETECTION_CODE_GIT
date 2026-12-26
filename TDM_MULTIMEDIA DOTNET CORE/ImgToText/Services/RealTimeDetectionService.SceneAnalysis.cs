@@ -23,12 +23,27 @@ namespace STAR_MUTIMEDIA.Services
             "toaster","sink","refrigerator","book","clock","vase","scissors","teddy bear","hair drier","toothbrush"
         };
 
-        // Tries GPU-accelerated inference via OpenCV's OpenCL target (works with the stock
-        // OpenCvSharp4.runtime.win package, no CUDA build required). SetPreferableTarget alone
-        // doesn't guarantee the combo works for every layer in the graph, so we validate with a
-        // real warmup forward pass and fall back to CPU if it throws.
-        private static bool TryAccelerateWithOpenCl(Net net, Size warmupInputSize)
+        // Applies OpenCV DNN backend/target according to configured provider ("cpu", "opencl", or "auto").
+        // Default is "cpu" because OpenCL stalled at ~1,878 ms on dual-GPU Windows hardware in Phase 0.
+        private bool ConfigureNetBackend(Net net, Size warmupInputSize)
         {
+            var wantOpenCl = string.Equals(_requestedInferenceProvider, "opencl", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_requestedInferenceProvider, "auto", StringComparison.OrdinalIgnoreCase);
+
+            if (!wantOpenCl)
+            {
+                try
+                {
+                    net.SetPreferableBackend(Backend.OPENCV);
+                    net.SetPreferableTarget(Target.CPU);
+                }
+                catch
+                {
+                    // Leave defaults if unavailable.
+                }
+                return false;
+            }
+
             try
             {
                 net.SetPreferableBackend(Backend.OPENCV);
@@ -95,7 +110,7 @@ namespace STAR_MUTIMEDIA.Services
                         return null;
                     }
 
-                    _yoloUsesOpenCl = TryAccelerateWithOpenCl(net, new Size(640, 640));
+                    _yoloUsesOpenCl = ConfigureNetBackend(net, new Size(640, 640));
                     _yoloV8Net = net;
                     return _yoloV8Net;
                 }
@@ -137,7 +152,7 @@ namespace STAR_MUTIMEDIA.Services
                         return null;
                     }
 
-                    _yunetUsesOpenCl = TryAccelerateWithOpenCl(net, new Size(320, 320));
+                    _yunetUsesOpenCl = ConfigureNetBackend(net, new Size(320, 320));
                     _yunetFaceNet = net;
                     return _yunetFaceNet;
                 }
@@ -179,7 +194,7 @@ namespace STAR_MUTIMEDIA.Services
                         return null;
                     }
 
-                    _emotionUsesOpenCl = TryAccelerateWithOpenCl(net, new Size(64, 64));
+                    _emotionUsesOpenCl = ConfigureNetBackend(net, new Size(64, 64));
                     _emotionFerPlusNet = net;
                     return _emotionFerPlusNet;
                 }
@@ -223,15 +238,42 @@ namespace STAR_MUTIMEDIA.Services
             {
                 if (context.DetectionNet == null)
                     return;
+
+                var requestedInput = Math.Clamp(context.Options.YoloInputSize, 320, 960);
+                var fixedInput = context.Service._yoloFixedInputSize;
+                var effectiveInput = fixedInput > 0 ? fixedInput : requestedInput;
+                if (effectiveInput != requestedInput)
+                {
+                    context.Logs.Add(new SystemLog
+                    {
+                        Message = $"YOLO model requires static {effectiveInput}x{effectiveInput} input; overriding requested {requestedInput}x{requestedInput}.",
+                        Timestamp = DateTime.UtcNow,
+                        Level = "Warning",
+                        Component = "SceneAnalysis"
+                    });
+                    context.Scene.Notes = $"{context.Scene.Notes} YoloInputFallback={requestedInput}->{effectiveInput};";
+                }
+
                 try
                 {
                     using var bgr = EnsureThreeChannelBgr(context.ProcessedFrameBgr);
-                    var yoloInput = Math.Clamp(context.Options.YoloInputSize, 320, 960);
-                    using var blob = CvDnn.BlobFromImage(bgr, 1.0 / 255.0, new Size(yoloInput, yoloInput), new Scalar(), swapRB: true, crop: false);
-                    context.DetectionNet.SetInput(blob);
-                    using var output = context.DetectionNet.Forward();
-                    ParseYoloOutputAndAppendEntities(output, context, yoloInput);
-                    context.ExecutedSources.Add(SourceKey);
+                    if (!TryRunYoloForward(context, bgr, effectiveInput))
+                    {
+                        // Retry once at 640x640 for static YOLOv8 ONNX graphs so YOLO is never silently dropped.
+                        if (effectiveInput != 640)
+                        {
+                            context.Service._yoloFixedInputSize = 640;
+                            context.Logs.Add(new SystemLog
+                            {
+                                Message = $"YOLO input {effectiveInput}x{effectiveInput} rejected by model; falling back to static 640x640.",
+                                Timestamp = DateTime.UtcNow,
+                                Level = "Warning",
+                                Component = "SceneAnalysis"
+                            });
+                            context.Scene.Notes = $"{context.Scene.Notes} YoloInputFallback={effectiveInput}->640;";
+                            TryRunYoloForward(context, bgr, 640);
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -242,6 +284,32 @@ namespace STAR_MUTIMEDIA.Services
                         Level = "Warning",
                         Component = "SceneAnalysis"
                     });
+                }
+            }
+
+            private static bool TryRunYoloForward(SceneStrategyContext context, Mat bgr, int yoloInput)
+            {
+                try
+                {
+                    using var blob = CvDnn.BlobFromImage(bgr, 1.0 / 255.0, new Size(yoloInput, yoloInput), new Scalar(), swapRB: true, crop: false);
+                    Mat output;
+                    lock (context.Service._yoloInferLock)
+                    {
+                        context.DetectionNet!.SetInput(blob);
+                        output = context.DetectionNet.Forward();
+                    }
+
+                    using (output)
+                    {
+                        ParseYoloOutputAndAppendEntities(output, context, yoloInput);
+                    }
+
+                    context.ExecutedSources.Add("yolo");
+                    return true;
+                }
+                catch (OpenCVException) when (yoloInput != 640)
+                {
+                    return false;
                 }
             }
         }

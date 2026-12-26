@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
@@ -9,6 +9,7 @@ using Tesseract;
 using ImageFormat = System.Drawing.Imaging.ImageFormat;
 using System.Runtime.InteropServices;
 using STAR_MUTIMEDIA.Models;
+using Xceed.Words.NET;
 
 namespace ImgToText.Services
 {
@@ -367,13 +368,21 @@ namespace ImgToText.Services
             try
             {
                 var fileName = $"extracted_text_{DateTime.Now:yyyyMMdd_HHmmss}.docx";
-                var uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
+                var uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
                 Directory.CreateDirectory(uploadsDir);
                 var filePath = Path.Combine(uploadsDir, fileName);
 
-                File.WriteAllText(filePath, cleanedText);
+                using (var document = DocX.Create(filePath))
+                {
+                    var normalized = cleanedText.Replace("\r\n", "\n").Replace('\r', '\n');
+                    foreach (var line in normalized.Split('\n'))
+                    {
+                        document.InsertParagraph(line);
+                    }
+                    document.Save();
+                }
 
-                return new SaveResult { Success = true, FilePath = filePath };
+                return new SaveResult { Success = true, FilePath = fileName };
             }
             catch (Exception ex)
             {

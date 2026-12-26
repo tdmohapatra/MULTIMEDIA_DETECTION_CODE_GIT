@@ -1,4 +1,4 @@
-﻿@{
+@{
     var apiBase = (ViewData["ApiBaseUrl"]?.ToString() ?? $"{Context.Request.Scheme}://{Context.Request.Host}").TrimEnd('/');
     var uiBase = $"{Context.Request.Scheme}://{Context.Request.Host}";
     ViewData["Title"] = "STAR MULTIMEDIA - Advanced Digital Solutions";
@@ -1969,14 +1969,14 @@
             window.addEventListener('keydown', ensureAudio, { once: true });
         }
 
-        // Initialize (see note above re: not waiting on DOMContentLoaded)
+        // Initialize (see note above re: not waiting on DOMContentLoaded).
+        // Navigation is handled by the shared spa-router.js (do not preempt it with initPageTransitions).
         createParticles();
         handleScrollAnimations();
         initMenuEntryAnimations();
         initSectionReveal();
         initMenuSoundFx();
         initParallax();
-        initPageTransitions();
 
         {
             const environmentSelect = document.getElementById('environmentSelect');

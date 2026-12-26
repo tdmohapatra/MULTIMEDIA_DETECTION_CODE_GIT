@@ -12,7 +12,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Diagnostics;
+using System.Net.Sockets;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Mvc.ApplicationParts;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using STAR_MUTIMEDIA.Controllers;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuredTessDataPath = builder.Configuration["TessDataPath"];
@@ -22,6 +26,8 @@ var useRedisSessions = builder.Configuration.GetValue<bool>("Session:UseRedis");
 var redisConnection = builder.Configuration.GetConnectionString("Redis");
 var maxApiRequestBytes = builder.Configuration.GetValue<long?>("Security:MaxApiRequestBytes") ?? (8 * 1024 * 1024);
 var maxMultipartBytes = builder.Configuration.GetValue<long?>("Security:MaxMultipartBytes") ?? (16 * 1024 * 1024);
+var enableHttpsRedirection = builder.Configuration.GetValue<bool?>("Security:EnableHttpsRedirection") ?? !builder.Environment.IsDevelopment();
+var inferenceProviderConfig = builder.Configuration["Inference:Provider"] ?? "cpu";
 var ratePermitLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:PermitLimit") ?? 120;
 var rateWindowSeconds = builder.Configuration.GetValue<int?>("Security:RateLimit:WindowSeconds") ?? 60;
 var rateQueueLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:QueueLimit") ?? 20;
@@ -33,7 +39,14 @@ var effectiveTessDataPath = string.IsNullOrWhiteSpace(configuredTessDataPath)
 
 // ---------------------- SERVICE REGISTRATION ----------------------
 // Add MVC controllers with views
-builder.Services.AddControllersWithViews();
+var mvcBuilder = builder.Services.AddControllersWithViews();
+if (!builder.Environment.IsDevelopment())
+{
+    mvcBuilder.ConfigureApplicationPartManager(manager =>
+    {
+        manager.FeatureProviders.Add(new ExcludeTestControllerFeatureProvider());
+    });
+}
 builder.Services.AddSignalR(options =>
 {
     options.MaximumReceiveMessageSize = 5 * 1024 * 1024;
@@ -62,13 +75,18 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddRazorPages();
 
 // ---------------------- SESSION SETUP ----------------------
-if (useRedisSessions && !string.IsNullOrWhiteSpace(redisConnection))
+var redisActive = false;
+if (useRedisSessions && !string.IsNullOrWhiteSpace(redisConnection) && IsRedisEndpointReachable(redisConnection))
 {
+    var normalizedRedisConfig = redisConnection.Contains("connectTimeout", StringComparison.OrdinalIgnoreCase)
+        ? redisConnection
+        : $"{redisConnection},connectTimeout=1000,syncTimeout=1000,asyncTimeout=1000";
     builder.Services.AddStackExchangeRedisCache(options =>
     {
-        options.Configuration = redisConnection;
+        options.Configuration = normalizedRedisConfig;
         options.InstanceName = builder.Configuration["Session:RedisInstanceName"] ?? "STAR_MUTIMEDIA";
     });
+    redisActive = true;
 }
 else
 {
@@ -127,7 +145,7 @@ if (builder.Environment.IsDevelopment())
 // Real-time detection service
 builder.Services.AddSingleton<IRealTimeDetectionService>(provider =>
 {
-    return new RealTimeDetectionService(effectiveTessDataPath);
+    return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig);
 });
 
 // Observability (production-grade logging + memory monitoring)
@@ -147,7 +165,10 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (enableHttpsRedirection)
+{
+    app.UseHttpsRedirection();
+}
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
@@ -220,9 +241,13 @@ else
     app.Logger.LogInformation("Using tessdata path: {TessDataPath}", effectiveTessDataPath);
 }
 
-if (useRedisSessions && !string.IsNullOrWhiteSpace(redisConnection))
+if (redisActive)
 {
     app.Logger.LogInformation("Session provider: Redis");
+}
+else if (useRedisSessions && !string.IsNullOrWhiteSpace(redisConnection))
+{
+    app.Logger.LogWarning("Session provider: InMemory fallback (configured Redis endpoint unreachable at startup).");
 }
 else
 {
@@ -291,3 +316,46 @@ app.MapGet("/ready", () =>
 
 // Run the app
 app.Run();
+
+static bool IsRedisEndpointReachable(string connectionString)
+{
+    try
+    {
+        var firstEntry = connectionString.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault(part => !part.Contains('='));
+        if (string.IsNullOrWhiteSpace(firstEntry))
+            return false;
+
+        var host = firstEntry;
+        var port = 6379;
+        var colonIdx = firstEntry.LastIndexOf(':');
+        if (colonIdx > 0 && int.TryParse(firstEntry[(colonIdx + 1)..], out var parsedPort))
+        {
+            host = firstEntry[..colonIdx];
+            port = parsedPort;
+        }
+
+        using var tcp = new TcpClient();
+        var connectTask = tcp.ConnectAsync(host, port);
+        return connectTask.Wait(TimeSpan.FromMilliseconds(750)) && tcp.Connected;
+    }
+    catch
+    {
+        return false;
+    }
+}
+
+internal sealed class ExcludeTestControllerFeatureProvider : IApplicationFeatureProvider<ControllerFeature>
+{
+    public void PopulateFeature(IEnumerable<ApplicationPart> parts, ControllerFeature feature)
+    {
+        var testController = feature.Controllers
+            .FirstOrDefault(c => c.AsType() == typeof(DetectionController_test));
+        if (testController != null)
+        {
+            feature.Controllers.Remove(testController);
+        }
+    }
+}
+
+public partial class Program { }
