@@ -17,8 +17,16 @@
 <div class="row g-3">
     <div class="col-lg-6">
         <div class="star-panel">
-            <h2 class="h6 mb-2">Interactive Zone Editor (Click canvas to plot polygon)</h2>
-            <canvas id="zoneCanvas" width="640" height="320" class="w-100 rounded border mb-2" style="background:#050a14;border-color:var(--border)!important;cursor:crosshair;"></canvas>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+                <h2 class="h6 mb-0">Interactive Zone Editor (Click/Tap to plot polygon)</h2>
+                <div class="d-flex gap-2">
+                    <button id="zoneCamBtn" type="button" class="btn btn-outline-info btn-sm">Start Camera Preview</button>
+                </div>
+            </div>
+            <div class="position-relative w-100 rounded border mb-2 overflow-hidden" style="background:#050a14;border-color:var(--border)!important;aspect-ratio:2/1;">
+                <video id="zoneVideo" autoplay playsinline muted class="w-100 h-100" style="object-fit:cover;display:none;"></video>
+                <canvas id="zoneCanvas" width="640" height="320" class="position-absolute top-0 start-0 w-100 h-100" style="cursor:crosshair;"></canvas>
+            </div>
             <form id="zoneForm" class="d-flex gap-2 flex-wrap align-items-center">
                 <input id="zoneName" class="form-control form-control-sm" style="max-width:190px;" placeholder="Zone name" required />
                 <select id="zoneType" class="form-select form-select-sm" style="max-width:140px;">
@@ -49,11 +57,34 @@
 <script>
 (() => {
     const canvas = document.getElementById('zoneCanvas');
+    const video = document.getElementById('zoneVideo');
+    const camBtn = document.getElementById('zoneCamBtn');
     const ctx = canvas.getContext('2d');
     const zonesList = document.getElementById('zonesList');
     const alertsList = document.getElementById('alertsList');
     const msg = document.getElementById('zoneMsg');
     let points = [];
+    let stream = null;
+
+    async function toggleCamera() {
+        if (stream) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+            video.srcObject = null;
+            video.style.display = 'none';
+            camBtn.textContent = 'Start Camera Preview';
+            return;
+        }
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+            video.srcObject = stream;
+            video.style.display = 'block';
+            camBtn.textContent = 'Stop Camera';
+        } catch (err) {
+            msg.textContent = 'Camera unavailable: ' + (err.message || err);
+        }
+    }
+    camBtn.addEventListener('click', toggleCamera);
 
     function drawCanvas() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -71,6 +102,10 @@
             ctx.lineWidth = 2;
             ctx.stroke();
             points.forEach(p => { ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill(); });
+        } else {
+            ctx.fillStyle = 'rgba(148,163,184,0.85)';
+            ctx.font = '13px sans-serif';
+            ctx.fillText('Click Start Camera Preview above, then click/tap 3+ points here to draw a zone.', 18, 28);
         }
     }
 
@@ -157,6 +192,12 @@
     document.getElementById('safeRefreshBtn').addEventListener('click', load);
     drawCanvas();
     load();
+    window.__spaTeardown = () => {
+        if (stream) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+        }
+    };
 })();
 </script>
 }
