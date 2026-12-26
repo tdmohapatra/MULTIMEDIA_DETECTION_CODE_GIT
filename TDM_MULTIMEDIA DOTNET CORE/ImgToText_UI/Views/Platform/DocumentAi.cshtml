@@ -22,8 +22,13 @@
                     Drop image(s) here or click to browse (supports mobile camera capture)
                 </div>
                 <input id="docFiles" type="file" accept="image/*" capture="environment" multiple class="form-control form-control-sm" required />
-                <button type="submit" class="btn btn-primary btn-sm align-self-start">Run OCR</button>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button type="submit" class="btn btn-primary btn-sm">Run OCR</button>
+                    <button id="docCamToggle" type="button" class="btn btn-outline-info btn-sm">Start Webcam</button>
+                    <button id="docCamSnap" type="button" class="btn btn-success btn-sm" hidden>Snap &amp; Extract Text</button>
+                </div>
             </form>
+            <video id="docCamVideo" autoplay playsinline muted class="w-100 rounded border mt-2" style="max-height:220px;object-fit:cover;display:none;border-color:var(--border)!important;"></video>
             <div id="docUploadStatus" class="mt-2"></div>
         </div>
 
@@ -128,6 +133,57 @@
     });
 
     document.getElementById('docSearchBtn').addEventListener('click', loadJobs);
+
+    // Live Webcam OCR capture
+    const camVideo = document.getElementById('docCamVideo');
+    const camToggle = document.getElementById('docCamToggle');
+    const camSnap = document.getElementById('docCamSnap');
+    let camStream = null;
+
+    function stopDocCam() {
+        if (camStream) {
+            camStream.getTracks().forEach(t => t.stop());
+            camStream = null;
+        }
+        camVideo.srcObject = null;
+        camVideo.style.display = 'none';
+        camToggle.textContent = 'Start Webcam';
+        camSnap.hidden = true;
+    }
+
+    camToggle.addEventListener('click', async () => {
+        if (camStream) { stopDocCam(); return; }
+        try {
+            camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+            camVideo.srcObject = camStream;
+            camVideo.style.display = 'block';
+            camToggle.textContent = 'Stop Webcam';
+            camSnap.hidden = false;
+        } catch (err) {
+            uploadStatus.innerHTML = StarClient.errorHtml(err);
+        }
+    });
+
+    camSnap.addEventListener('click', async () => {
+        if (!camStream || !camVideo.videoWidth) return;
+        const c = document.createElement('canvas');
+        c.width = camVideo.videoWidth;
+        c.height = camVideo.videoHeight;
+        c.getContext('2d').drawImage(camVideo, 0, 0);
+        uploadStatus.innerHTML = StarClient.loadingHtml('Extracting text from webcam snapshot…');
+        c.toBlob(async (blob) => {
+            if (!blob) return;
+            try {
+                const fd = new FormData();
+                fd.append('file', blob, `webcam-ocr-${Date.now()}.png`);
+                const res = await StarClient.upload('/api/v2/documents/jobs', fd);
+                uploadStatus.innerHTML = `<div class="small text-success">Extracted (${res.job.documentClass}, ${Number(res.job.confidence).toFixed(1)}%)</div>`;
+                loadJobs();
+            } catch (err) { uploadStatus.innerHTML = StarClient.errorHtml(err); }
+        }, 'image/png');
+    });
+
+    window.__spaTeardown = stopDocCam;
     document.getElementById('cmpBtn').addEventListener('click', async () => {
         const out = document.getElementById('cmpOut');
         out.innerHTML = StarClient.loadingHtml('Comparing…');
