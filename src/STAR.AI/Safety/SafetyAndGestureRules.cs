@@ -225,3 +225,95 @@ public sealed class GestureCommandDebouncer
         return gestureLabel;
     }
 }
+
+
+/// <summary>
+/// Sliding-window trajectory recognizer for dynamic motion gestures:
+/// - Wave: OpenPalm with horizontal wrist oscillation (>= 2 direction reversals)
+/// - Circle: Pointing fingertip forming a closed loop
+/// - Cross: Pointing fingertip with sharp multi-stroke direction reversals
+/// </summary>
+public sealed class MotionGestureRecognizer
+{
+    private readonly Queue<(double X, double Y, string StaticPose, DateTime AtUtc)> _history = new();
+    private DateTime _lastFiredUtc = DateTime.MinValue;
+
+    public string? Process(double tipX, double tipY, double wristX, string staticPose, DateTime? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTime.UtcNow;
+        var trackX = staticPose == "OpenPalm" ? wristX : tipX;
+        _history.Enqueue((trackX, tipY, staticPose, now));
+
+        while (_history.Count > 24 || (_history.Count > 0 && (now - _history.Peek().AtUtc) > TimeSpan.FromSeconds(2.5)))
+        {
+            _history.Dequeue();
+        }
+
+        if (_history.Count < 8 || (now - _lastFiredUtc) < TimeSpan.FromSeconds(1.8))
+            return null;
+
+        var pts = _history.ToArray();
+        var minX = pts.Min(p => p.X);
+        var maxX = pts.Max(p => p.X);
+        var minY = pts.Min(p => p.Y);
+        var maxY = pts.Max(p => p.Y);
+        var spanX = maxX - minX;
+        var spanY = maxY - minY;
+
+        if (staticPose == "OpenPalm" && spanX >= 0.08)
+        {
+            var reversals = CountHorizontalReversals(pts);
+            if (reversals >= 2)
+            {
+                _lastFiredUtc = now;
+                _history.Clear();
+                return "Wave";
+            }
+        }
+
+        if (staticPose == "Pointing" && spanX >= 0.08 && spanY >= 0.08)
+        {
+            var start = pts[0];
+            var end = pts[^1];
+            var closeDist = Math.Sqrt((end.X - start.X) * (end.X - start.X) + (end.Y - start.Y) * (end.Y - start.Y));
+            var pathLen = 0.0;
+            for (var i = 1; i < pts.Length; i++)
+            {
+                var dx = pts[i].X - pts[i - 1].X;
+                var dy = pts[i].Y - pts[i - 1].Y;
+                pathLen += Math.Sqrt(dx * dx + dy * dy);
+            }
+
+            if (closeDist < 0.09 && pathLen >= 0.25)
+            {
+                _lastFiredUtc = now;
+                _history.Clear();
+                return "Circle";
+            }
+
+            if (closeDist >= 0.09 && CountHorizontalReversals(pts) >= 2 && pathLen >= 0.28)
+            {
+                _lastFiredUtc = now;
+                _history.Clear();
+                return "Cross";
+            }
+        }
+
+        return null;
+    }
+
+    private static int CountHorizontalReversals((double X, double Y, string StaticPose, DateTime AtUtc)[] pts)
+    {
+        var dir = 0;
+        var reversals = 0;
+        for (var i = 1; i < pts.Length; i++)
+        {
+            var dx = pts[i].X - pts[i - 1].X;
+            if (Math.Abs(dx) < 0.012) continue;
+            var nextDir = dx > 0 ? 1 : -1;
+            if (dir != 0 && nextDir != dir) reversals++;
+            dir = nextDir;
+        }
+        return reversals;
+    }
+}

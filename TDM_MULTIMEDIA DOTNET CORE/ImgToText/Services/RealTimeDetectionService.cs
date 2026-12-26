@@ -380,7 +380,13 @@ namespace STAR_MUTIMEDIA.Services
                     var topGesture = handGestures.OrderByDescending(g => g.Confidence).FirstOrDefault();
                     if (topGesture != null)
                     {
-                        var activated = _runtimeStore.GestureDebouncer.Process(topGesture.Type, topGesture.Confidence);
+                        string? activated = null;
+                        if (detectionData.Hands.Count > 0 && detectionData.Hands[0].Landmarks.Count > 8)
+                        {
+                            var lm = detectionData.Hands[0].Landmarks;
+                            activated = _runtimeStore.MotionRecognizer.Process(lm[8].X, lm[8].Y, lm[0].X, topGesture.Type);
+                        }
+                        activated ??= _runtimeStore.GestureDebouncer.Process(topGesture.Type, topGesture.Confidence);
                         if (activated != null)
                         {
                             var matched = _runtimeStore.GestureProfiles.Values

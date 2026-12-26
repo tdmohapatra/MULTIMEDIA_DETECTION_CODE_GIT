@@ -42,6 +42,7 @@ namespace STAR_MUTIMEDIA.Services
 
         public SafetyZoneEvaluator ZoneEvaluator { get; } = new(TimeSpan.FromSeconds(5));
         public GestureCommandDebouncer GestureDebouncer { get; private set; } = new(requiredConsecutiveFrames: 3, cooldown: TimeSpan.FromSeconds(2));
+        public MotionGestureRecognizer MotionRecognizer { get; } = new();
         public (string? Gesture, string? Command, DateTime? ActivatedAtUtc) LatestActivatedGesture { get; set; }
         public DateTime? LastExtensionHeartbeatUtc { get; set; }
         public volatile bool OsMouseEnabled;
