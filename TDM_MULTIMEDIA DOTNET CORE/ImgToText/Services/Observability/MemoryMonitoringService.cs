@@ -11,6 +11,7 @@ namespace STAR_MUTIMEDIA.Services.Observability
     {
         private const int MaxSnapshots = 2048;
         private readonly ConcurrentQueue<MemorySnapshot> _snapshots = new ConcurrentQueue<MemorySnapshot>();
+        private volatile MemorySnapshot? _latest;
 
         public MemorySnapshot CaptureSnapshot(string source = "manual")
         {
@@ -26,6 +27,7 @@ namespace STAR_MUTIMEDIA.Services.Observability
                 ThreadCount = proc.Threads.Count
             };
 
+            _latest = snapshot;
             _snapshots.Enqueue(snapshot);
             while (_snapshots.Count > MaxSnapshots && _snapshots.TryDequeue(out _))
             {
@@ -37,12 +39,7 @@ namespace STAR_MUTIMEDIA.Services.Observability
 
         public MemorySnapshot GetLatest()
         {
-            if (_snapshots.TryPeek(out var existing))
-            {
-                return existing;
-            }
-
-            return CaptureSnapshot("initial");
+            return _latest ?? CaptureSnapshot("initial");
         }
 
         public IReadOnlyList<MemorySnapshot> GetRecent(int count = 120)

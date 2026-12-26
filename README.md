@@ -1,4 +1,16 @@
-  # 🌟 STAR MULTIMEDIA
+  # 🌟 STAR MULTIMEDIA v2.0
+
+  > **STAR MULTIMEDIA v2.0** is a modular, high-performance **Hybrid AI Platform** built on **`.NET 10.0 LTS`**, **ASP.NET Core**, **ONNX Runtime** (CPU + DirectML), **OpenCvSharp4**, **Tesseract 5** (pooled), **SQL Server / EF Core 10**, **Redis** (with circuit-breaker fallback), **SignalR**, and an optional **Python FastAPI** AI sidecar (`python-ai/`).
+
+  ### Quick Start (v2.0)
+  - Run API + UI locally: `.\scripts\start-all-windows.ps1 -Provider ort-cpu` (or `ort-dml-1` on GTX/discrete GPU #1)
+  - Unified Workspace (`http://localhost:5080`): `/Dashboard`, `/STARVision`, `/DocumentAI`, `/GestureControl`, `/SafetyMonitor`, `/AIResearchLab`, `/Analytics`, `/Settings`
+  - Optional containers (`redis` + `python-ai`): `docker compose up -d`
+  - Docs: [Installation Guide](docs/INSTALLATION_GUIDE.md) · [Deployment Guide](docs/DEPLOYMENT_GUIDE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) · [Roadmap](docs/DEVELOPMENT_ROADMAP.md) · [Benchmarks](docs/PERFORMANCE_BASELINE.md) · [Security Design](docs/SECURITY_DESIGN.md)
+
+  ---
+
+  ## Legacy Overview
 
   > **STAR MULTIMEDIA** is a powerful .NET Core–based multimedia intelligence system designed to perform **advanced object detection**, **live text (OCR) recognition**, and **real-time human detection (face, eyes, hands, and gestures)** using AI and computer vision.  
 

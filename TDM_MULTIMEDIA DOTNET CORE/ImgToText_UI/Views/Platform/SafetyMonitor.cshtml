@@ -1,0 +1,162 @@
+@{
+    ViewData["Title"] = "Safety Monitor";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR Safety Monitor</h1>
+        <p class="text-muted small mb-0">Interactive polygon zone editor, restricted-area rules, advisory intrusion alerts, and acknowledgement workflow.</p>
+    </div>
+    <button id="safeRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh</button>
+</div>
+
+<div class="star-advisory-banner mb-3">
+    <strong>Advisory disclaimer:</strong> Safety alerts are advisory software signals only and are <strong>not</strong> certified for life-safety, regulatory, or emergency enforcement without independent site validation.
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="star-panel">
+            <h2 class="h6 mb-2">Interactive Zone Editor (Click canvas to plot polygon)</h2>
+            <canvas id="zoneCanvas" width="640" height="320" class="w-100 rounded border mb-2" style="background:#050a14;border-color:var(--border)!important;cursor:crosshair;"></canvas>
+            <form id="zoneForm" class="d-flex gap-2 flex-wrap align-items-center">
+                <input id="zoneName" class="form-control form-control-sm" style="max-width:190px;" placeholder="Zone name" required />
+                <select id="zoneType" class="form-select form-select-sm" style="max-width:140px;">
+                    <option value="Restricted">Restricted</option>
+                    <option value="Warning">Warning</option>
+                    <option value="Counting">Counting</option>
+                </select>
+                <button id="zoneClearBtn" type="button" class="btn btn-outline-secondary btn-sm">Clear Pts</button>
+                <button type="submit" class="btn btn-warning btn-sm ms-auto">Save Zone</button>
+            </form>
+            <div id="zoneMsg" class="small mt-2 text-muted">Click at least 3 points on the canvas above.</div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-3">Configured Zones</h2>
+            <div id="zonesList"></div>
+        </div>
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Advisory Alert History</h2>
+            <div id="alertsList"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const canvas = document.getElementById('zoneCanvas');
+    const ctx = canvas.getContext('2d');
+    const zonesList = document.getElementById('zonesList');
+    const alertsList = document.getElementById('alertsList');
+    const msg = document.getElementById('zoneMsg');
+    let points = [];
+
+    function drawCanvas() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.strokeStyle = 'rgba(148,163,184,0.18)';
+        for (let x = 0; x < canvas.width; x += 64) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke(); }
+        for (let y = 0; y < canvas.height; y += 64) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+        if (points.length) {
+            ctx.beginPath();
+            ctx.moveTo(points[0].x, points[0].y);
+            points.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+            if (points.length >= 3) ctx.closePath();
+            ctx.fillStyle = 'rgba(245,158,11,0.22)';
+            ctx.fill();
+            ctx.strokeStyle = '#f59e0b';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            points.forEach(p => { ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(p.x, p.y, 4, 0, Math.PI * 2); ctx.fill(); });
+        }
+    }
+
+    canvas.addEventListener('click', (e) => {
+        const r = canvas.getBoundingClientRect();
+        const x = Math.round(((e.clientX - r.left) / r.width) * canvas.width);
+        const y = Math.round(((e.clientY - r.top) / r.height) * canvas.height);
+        points.push({ x, y });
+        msg.textContent = `${points.length} point(s) plotted.`;
+        drawCanvas();
+    });
+
+    document.getElementById('zoneClearBtn').addEventListener('click', () => { points = []; msg.textContent = 'Canvas cleared.'; drawCanvas(); });
+
+    async function load() {
+        zonesList.innerHTML = StarClient.loadingHtml();
+        alertsList.innerHTML = StarClient.loadingHtml();
+        try {
+            const [zd, ad] = await Promise.all([
+                StarClient.get('/api/v2/safety/zones'),
+                StarClient.get('/api/v2/safety/alerts')
+            ]);
+            if (!zd.items?.length) zonesList.innerHTML = StarClient.emptyHtml('No zones defined yet.');
+            else {
+                zonesList.innerHTML = zd.items.map(z => `
+                    <div class="d-flex justify-content-between align-items-center py-2 border-bottom small" style="border-color:var(--border)!important;">
+                        <div><strong>${StarClient.esc(z.name)}</strong> <span class="badge bg-secondary">${StarClient.esc(z.zoneType)}</span> <span class="text-muted">(${z.polygon.length} pts)</span></div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="btn btn-sm py-0 ${z.isEnabled ? 'btn-success' : 'btn-outline-secondary'}" data-tog="${z.id}" data-next="${!z.isEnabled}">${z.isEnabled ? 'On' : 'Off'}</button>
+                            <button type="button" class="btn btn-sm py-0 btn-outline-danger" data-delz="${z.id}">Delete</button>
+                        </div>
+                    </div>`).join('');
+                zonesList.querySelectorAll('[data-tog]').forEach(b => b.addEventListener('click', async () => {
+                    await StarClient.patch(`/api/v2/safety/zones/${b.dataset.tog}/toggle`, { enabled: b.dataset.next === 'true' });
+                    load();
+                }));
+                zonesList.querySelectorAll('[data-delz]').forEach(b => b.addEventListener('click', async () => {
+                    await StarClient.del(`/api/v2/safety/zones/${b.dataset.delz}`);
+                    load();
+                }));
+            }
+
+            if (!ad.items?.length) alertsList.innerHTML = StarClient.emptyHtml('No advisory alerts recorded.');
+            else {
+                alertsList.innerHTML = ad.items.map(a => `
+                    <div class="d-flex justify-content-between align-items-center py-2 border-bottom small" style="border-color:var(--border)!important;">
+                        <div>
+                            <span class="badge bg-warning text-dark">Advisory</span>
+                            <strong>${StarClient.esc(a.zoneName)}</strong> · ${StarClient.esc(a.label)} (${(a.confidence * 100).toFixed(0)}%)
+                            <div class="text-muted">${new Date(a.occurredAtUtc).toLocaleTimeString()}</div>
+                        </div>
+                        ${a.acknowledged
+                            ? '<span class="badge bg-success">Ack</span>'
+                            : `<button type="button" class="btn btn-outline-warning btn-sm py-0" data-ack="${a.id}">Acknowledge</button>`}
+                    </div>`).join('');
+                alertsList.querySelectorAll('[data-ack]').forEach(b => b.addEventListener('click', async () => {
+                    await StarClient.post(`/api/v2/safety/alerts/${b.dataset.ack}/acknowledge`, {});
+                    load();
+                }));
+            }
+        } catch (err) {
+            zonesList.innerHTML = StarClient.errorHtml(err);
+            alertsList.innerHTML = StarClient.errorHtml(err);
+        }
+    }
+
+    document.getElementById('zoneForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (points.length < 3) { msg.textContent = 'Plot at least 3 points first.'; return; }
+        const cams = await StarClient.get('/api/v2/vision/cameras');
+        const camId = cams.items?.[0]?.id || '00000000-0000-0000-0000-000000000000';
+        await StarClient.post('/api/v2/safety/zones', {
+            cameraId: camId,
+            name: document.getElementById('zoneName').value.trim(),
+            zoneType: document.getElementById('zoneType').value,
+            polygon: points
+        });
+        points = [];
+        document.getElementById('zoneName').value = '';
+        drawCanvas();
+        load();
+    });
+
+    document.getElementById('safeRefreshBtn').addEventListener('click', load);
+    drawCanvas();
+    load();
+})();
+</script>
+}

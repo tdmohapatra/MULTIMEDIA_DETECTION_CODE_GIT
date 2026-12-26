@@ -1,13 +1,15 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Wordprocessing;
 using Tesseract;
 using ImageFormat = System.Drawing.Imaging.ImageFormat;
-using System.Runtime.InteropServices;
+using STAR.AI.Ocr;
 using STAR_MUTIMEDIA.Models;
 
 namespace ImgToText.Services
@@ -15,9 +17,11 @@ namespace ImgToText.Services
     public class ImageTextService : IImageTextService, IDisposable
     {
         private readonly string _tessDataPath;
+        private readonly TesseractEnginePool _pool;
+        private readonly bool _ownsPool;
         private bool _disposed = false;
 
-        public ImageTextService(string tessDataPath)
+        public ImageTextService(string tessDataPath, TesseractEnginePool? pool = null)
         {
             _tessDataPath = tessDataPath ?? throw new ArgumentNullException(nameof(tessDataPath));
 
@@ -36,6 +40,17 @@ namespace ImgToText.Services
             {
                 System.Diagnostics.Debug.WriteLine($"Warning: Required language file not found at startup: {engPath}");
             }
+
+            if (pool != null)
+            {
+                _pool = pool;
+                _ownsPool = false;
+            }
+            else
+            {
+                _pool = new TesseractEnginePool(_tessDataPath, maxPerKey: 2);
+                _ownsPool = true;
+            }
         }
 
         public TextWithConfidence ExtractTextWithConfidence(string imagePath)
@@ -44,18 +59,16 @@ namespace ImgToText.Services
 
             try
             {
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                using (var img = Pix.LoadFromFile(imagePath))
-                using (var page = engine.Process(img))
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                using var img = Pix.LoadFromFile(imagePath);
+                using var page = lease.Engine.Process(img);
+                var text = CleanText(page.GetText());
+                var confidence = page.GetMeanConfidence();
+                return new TextWithConfidence
                 {
-                    var text = CleanText(page.GetText());
-                    var confidence = page.GetMeanConfidence();
-                    return new TextWithConfidence
-                    {
-                        Text = text ?? "No text detected",
-                        Confidence = confidence
-                    };
-                }
+                    Text = text ?? "No text detected",
+                    Confidence = confidence
+                };
             }
             catch (Exception ex)
             {
@@ -72,17 +85,13 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                {
-                    ConfigureEngineForText(engine);
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                ConfigureEngineForText(lease.Engine);
 
-                    using (var img = Pix.LoadFromFile(processedPath))
-                    using (var page = engine.Process(img, PageSegMode.Auto))
-                    {
-                        var result = CleanText(page.GetText());
-                        return result ?? "No text detected";
-                    }
-                }
+                using var img = Pix.LoadFromFile(processedPath);
+                using var page = lease.Engine.Process(img, PageSegMode.Auto);
+                var result = CleanText(page.GetText());
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -103,17 +112,13 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                {
-                    ConfigureEngineForText(engine);
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                ConfigureEngineForText(lease.Engine);
 
-                    using (var img = Pix.LoadFromFile(processedPath))
-                    using (var page = engine.Process(img, PageSegMode.SingleBlock))
-                    {
-                        var result = CleanText(page.GetText());
-                        return result ?? "No text detected";
-                    }
-                }
+                using var img = Pix.LoadFromFile(processedPath);
+                using var page = lease.Engine.Process(img, PageSegMode.SingleBlock);
+                var result = CleanText(page.GetText());
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -134,45 +139,39 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.TesseractAndLstm))
+                using var lease = _pool.Lease("eng", EngineMode.TesseractAndLstm);
+                ConfigureEngineForBlurredText(lease.Engine);
+
+                using var img = Pix.LoadFromFile(processedPath);
+                string result = null;
+
+                // Try multiple page segmentation modes
+                var segmentationModes = new[] {
+                    PageSegMode.Auto,
+                    PageSegMode.SingleBlock,
+                    PageSegMode.SingleLine,
+                    PageSegMode.SingleWord
+                };
+
+                foreach (var mode in segmentationModes)
                 {
-                    ConfigureEngineForBlurredText(engine);
-
-                    using (var img = Pix.LoadFromFile(processedPath))
+                    try
                     {
-                        string result = null;
-
-                        // Try multiple page segmentation modes
-                        var segmentationModes = new[] {
-                            PageSegMode.Auto,
-                            PageSegMode.SingleBlock,
-                            PageSegMode.SingleLine,
-                            PageSegMode.SingleWord
-                        };
-
-                        foreach (var mode in segmentationModes)
+                        using var page = lease.Engine.Process(img, mode);
+                        var currentResult = CleanText(page.GetText());
+                        if (!string.IsNullOrWhiteSpace(currentResult) && currentResult.Length >= 3)
                         {
-                            try
-                            {
-                                using (var page = engine.Process(img, mode))
-                                {
-                                    var currentResult = CleanText(page.GetText());
-                                    if (!string.IsNullOrWhiteSpace(currentResult) && currentResult.Length >= 3)
-                                    {
-                                        result = currentResult;
-                                        break;
-                                    }
-                                }
-                            }
-                            catch
-                            {
-                                // Continue with next mode
-                            }
+                            result = currentResult;
+                            break;
                         }
-
-                        return result ?? "No text detected";
+                    }
+                    catch
+                    {
+                        // Continue with next mode
                     }
                 }
+
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -191,12 +190,10 @@ namespace ImgToText.Services
 
             try
             {
-                using (var engine = CreateTesseractEngine(language, EngineMode.Default))
-                using (var img = Pix.LoadFromFile(imagePath))
-                using (var page = engine.Process(img))
-                {
-                    return CleanText(page.GetText()) ?? "No text detected";
-                }
+                using var lease = _pool.Lease(language, EngineMode.Default);
+                using var img = Pix.LoadFromFile(imagePath);
+                using var page = lease.Engine.Process(img);
+                return CleanText(page.GetText()) ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -290,8 +287,8 @@ namespace ImgToText.Services
 
             try
             {
-                // Preprocess image
-                var processedBytes = PreprocessImageForTextExtraction(File.ReadAllBytes(imagePath));
+                // Preprocess image via OpenCV (fast, no GDI+ GetPixel/SetPixel)
+                var processedBytes = OpenCvOcrPreprocessor.PreprocessToPngBytes(File.ReadAllBytes(imagePath));
 
                 // Save compressed image
                 compressedImagePath = Path.Combine(
@@ -341,10 +338,10 @@ namespace ImgToText.Services
             try
             {
                 var imageBytes = File.ReadAllBytes(imagePath);
-                var processedBytes = PreprocessImageForTextExtraction(imageBytes);
+                var processedBytes = OpenCvOcrPreprocessor.PreprocessToPngBytes(imageBytes);
 
                 var processedPath = Path.Combine(
-                    Path.GetDirectoryName(imagePath),
+                    Path.GetDirectoryName(imagePath) ?? Path.GetTempPath(),
                     Path.GetFileNameWithoutExtension(imagePath) + "_processed.png");
 
                 File.WriteAllBytes(processedPath, processedBytes);
@@ -367,13 +364,25 @@ namespace ImgToText.Services
             try
             {
                 var fileName = $"extracted_text_{DateTime.Now:yyyyMMdd_HHmmss}.docx";
-                var uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "Uploads");
+                var uploadsDir = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot", "uploads");
                 Directory.CreateDirectory(uploadsDir);
                 var filePath = Path.Combine(uploadsDir, fileName);
 
-                File.WriteAllText(filePath, cleanedText);
+                using (var wordDocument = WordprocessingDocument.Create(filePath, WordprocessingDocumentType.Document))
+                {
+                    var mainPart = wordDocument.AddMainDocumentPart();
+                    var body = new Body();
+                    var normalized = cleanedText.Replace("\r\n", "\n").Replace('\r', '\n');
+                    foreach (var line in normalized.Split('\n'))
+                    {
+                        var textNode = new Text(line) { Space = SpaceProcessingModeValues.Preserve };
+                        body.AppendChild(new Paragraph(new Run(textNode)));
+                    }
+                    mainPart.Document = new Document(body);
+                    mainPart.Document.Save();
+                }
 
-                return new SaveResult { Success = true, FilePath = filePath };
+                return new SaveResult { Success = true, FilePath = fileName };
             }
             catch (Exception ex)
             {
@@ -407,18 +416,6 @@ namespace ImgToText.Services
         }
 
         #region Private Helper Methods
-
-        private TesseractEngine CreateTesseractEngine(string language, EngineMode engineMode)
-        {
-            try
-            {
-                return new TesseractEngine(_tessDataPath, language, engineMode);
-            }
-            catch (Exception ex)
-            {
-                throw new Exception($"Failed to create Tesseract engine for language '{language}': {ex.Message}", ex);
-            }
-        }
 
         private void ConfigureEngineForText(TesseractEngine engine)
         {
@@ -472,33 +469,6 @@ namespace ImgToText.Services
             return cleanedText;
         }
 
-        private byte[] PreprocessImageForTextExtraction(byte[] imageBytes)
-        {
-            if (imageBytes == null || imageBytes.Length == 0)
-                throw new ArgumentException("Image bytes cannot be null or empty", nameof(imageBytes));
-
-            using (var ms = new MemoryStream(imageBytes))
-            using (var originalImage = Image.FromStream(ms))
-            using (var bitmap = new Bitmap(originalImage.Width, originalImage.Height, PixelFormat.Format24bppRgb))
-            {
-                using (var g = Graphics.FromImage(bitmap))
-                {
-                    g.SmoothingMode = SmoothingMode.HighQuality;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    g.DrawImage(originalImage, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
-                }
-
-                // Use the simplified preprocessing pipeline
-                using (var processedBitmap = ApplySimplifiedPreprocessingPipeline(bitmap))
-                using (var outputMs = new MemoryStream())
-                {
-                    processedBitmap.Save(outputMs, ImageFormat.Png);
-                    return outputMs.ToArray();
-                }
-            }
-        }
-
         private byte[] CompressImage(byte[] imageBytes, long quality = 75L)
         {
             try
@@ -537,232 +507,6 @@ namespace ImgToText.Services
             }
             return null;
         }
-
-        #region Image Preprocessing Methods
-
-        private Bitmap ApplySimplifiedPreprocessingPipeline(Bitmap bitmap)
-        {
-            if (bitmap == null)
-                throw new ArgumentNullException(nameof(bitmap));
-
-            List<Bitmap> disposableBitmaps = new List<Bitmap>();
-            Bitmap currentBitmap = bitmap;
-
-            try
-            {
-                // Simplified pipeline - focus on most effective operations
-                currentBitmap = SafeResizeImageForOCR(currentBitmap);
-                disposableBitmaps.Add(currentBitmap);
-
-                currentBitmap = SafeConvertToGrayscale(currentBitmap);
-                disposableBitmaps.Add(currentBitmap);
-
-                currentBitmap = SafeEnhanceContrast(currentBitmap, 2.0f);
-                disposableBitmaps.Add(currentBitmap);
-
-                currentBitmap = SafeApplyNoiseReduction(currentBitmap);
-                disposableBitmaps.Add(currentBitmap);
-
-                currentBitmap = SafeApplyAdaptiveThreshold(currentBitmap);
-                disposableBitmaps.Add(currentBitmap);
-
-                // Remove final bitmap from disposable list
-                disposableBitmaps.Remove(currentBitmap);
-                return currentBitmap;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Image preprocessing failed: {ex.Message}");
-
-                // Clean up all bitmaps
-                foreach (var bmp in disposableBitmaps)
-                {
-                    SafeDispose(bmp);
-                }
-                SafeDispose(currentBitmap);
-
-                // Return original as fallback
-                return new Bitmap(bitmap);
-            }
-        }
-
-        private Bitmap SafeResizeImageForOCR(Bitmap bitmap)
-        {
-            const int optimalWidth = 2400;
-            const int optimalHeight = 1800;
-
-            if (bitmap.Width >= optimalWidth && bitmap.Height >= optimalHeight)
-                return new Bitmap(bitmap); // Return copy
-
-            int newWidth = Math.Min(bitmap.Width * 2, optimalWidth);
-            int newHeight = Math.Min(bitmap.Height * 2, optimalHeight);
-
-            var resized = new Bitmap(newWidth, newHeight, PixelFormat.Format24bppRgb);
-            using (var g = Graphics.FromImage(resized))
-            {
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = SmoothingMode.HighQuality;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.CompositingQuality = CompositingQuality.HighQuality;
-                g.DrawImage(bitmap, 0, 0, newWidth, newHeight);
-            }
-
-            return resized;
-        }
-
-        private Bitmap SafeConvertToGrayscale(Bitmap bitmap)
-        {
-            var grayscale = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-
-            // Simple and safe grayscale conversion
-            for (int y = 0; y < bitmap.Height; y++)
-            {
-                for (int x = 0; x < bitmap.Width; x++)
-                {
-                    Color pixel = bitmap.GetPixel(x, y);
-                    int grayValue = (int)(pixel.R * 0.299 + pixel.G * 0.587 + pixel.B * 0.114);
-                    grayscale.SetPixel(x, y, Color.FromArgb(grayValue, grayValue, grayValue));
-                }
-            }
-
-            return grayscale;
-        }
-
-        private Bitmap SafeEnhanceContrast(Bitmap bitmap, float contrastFactor)
-        {
-            var contrastAdjusted = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-
-            for (int y = 0; y < bitmap.Height; y++)
-            {
-                for (int x = 0; x < bitmap.Width; x++)
-                {
-                    Color pixel = bitmap.GetPixel(x, y);
-                    int r = (int)Math.Max(0, Math.Min(255, (pixel.R - 128) * contrastFactor + 128));
-                    int g = (int)Math.Max(0, Math.Min(255, (pixel.G - 128) * contrastFactor + 128));
-                    int b = (int)Math.Max(0, Math.Min(255, (pixel.B - 128) * contrastFactor + 128));
-
-                    contrastAdjusted.SetPixel(x, y, Color.FromArgb(r, g, b));
-                }
-            }
-
-            return contrastAdjusted;
-        }
-
-        private Bitmap SafeApplyNoiseReduction(Bitmap bitmap)
-        {
-            var denoised = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-
-            // Simple median filter for noise reduction
-            for (int y = 1; y < bitmap.Height - 1; y++)
-            {
-                for (int x = 1; x < bitmap.Width - 1; x++)
-                {
-                    // Collect 3x3 neighborhood values
-                    var redValues = new List<byte>();
-                    var greenValues = new List<byte>();
-                    var blueValues = new List<byte>();
-
-                    for (int dy = -1; dy <= 1; dy++)
-                    {
-                        for (int dx = -1; dx <= 1; dx++)
-                        {
-                            Color pixel = bitmap.GetPixel(x + dx, y + dy);
-                            redValues.Add(pixel.R);
-                            greenValues.Add(pixel.G);
-                            blueValues.Add(pixel.B);
-                        }
-                    }
-
-                    // Get median values
-                    redValues.Sort();
-                    greenValues.Sort();
-                    blueValues.Sort();
-
-                    byte medianRed = redValues[4];
-                    byte medianGreen = greenValues[4];
-                    byte medianBlue = blueValues[4];
-
-                    denoised.SetPixel(x, y, Color.FromArgb(medianRed, medianGreen, medianBlue));
-                }
-            }
-
-            // Copy border pixels
-            CopyBordersSafe(bitmap, denoised, 1);
-            return denoised;
-        }
-
-        private Bitmap SafeApplyAdaptiveThreshold(Bitmap bitmap)
-        {
-            var thresholded = new Bitmap(bitmap.Width, bitmap.Height, PixelFormat.Format24bppRgb);
-            int blockSize = 19; // Increased for better adaptation
-            double C = 5; // Reduced constant for better thresholding
-
-            for (int y = 0; y < bitmap.Height; y++)
-            {
-                for (int x = 0; x < bitmap.Width; x++)
-                {
-                    int sum = 0;
-                    int count = 0;
-
-                    for (int dy = -blockSize / 2; dy <= blockSize / 2; dy++)
-                    {
-                        for (int dx = -blockSize / 2; dx <= blockSize / 2; dx++)
-                        {
-                            int nx = x + dx;
-                            int ny = y + dy;
-
-                            if (nx >= 0 && nx < bitmap.Width && ny >= 0 && ny < bitmap.Height)
-                            {
-                                Color pixel = bitmap.GetPixel(nx, ny);
-                                sum += pixel.R; // Use red channel for grayscale
-                                count++;
-                            }
-                        }
-                    }
-
-                    double mean = (double)sum / count;
-                    Color currentPixel = bitmap.GetPixel(x, y);
-                    byte newValue = currentPixel.R > (mean - C) ? (byte)255 : (byte)0;
-
-                    thresholded.SetPixel(x, y, Color.FromArgb(newValue, newValue, newValue));
-                }
-            }
-
-            return thresholded;
-        }
-
-        private void CopyBordersSafe(Bitmap source, Bitmap destination, int borderWidth)
-        {
-            // Copy top border
-            for (int y = 0; y < borderWidth; y++)
-            {
-                for (int x = 0; x < source.Width; x++)
-                {
-                    destination.SetPixel(x, y, source.GetPixel(x, y));
-                }
-            }
-
-            // Copy bottom border
-            for (int y = source.Height - borderWidth; y < source.Height; y++)
-            {
-                for (int x = 0; x < source.Width; x++)
-                {
-                    destination.SetPixel(x, y, source.GetPixel(x, y));
-                }
-            }
-
-            // Copy left and right borders
-            for (int y = borderWidth; y < source.Height - borderWidth; y++)
-            {
-                for (int x = 0; x < borderWidth; x++)
-                {
-                    destination.SetPixel(x, y, source.GetPixel(x, y));
-                    destination.SetPixel(source.Width - 1 - x, y, source.GetPixel(source.Width - 1 - x, y));
-                }
-            }
-        }
-
-        #endregion
 
         #region Validation Methods
 
@@ -814,21 +558,6 @@ namespace ImgToText.Services
             }
         }
 
-        private void SafeDispose(Bitmap bitmap)
-        {
-            if (bitmap != null)
-            {
-                try
-                {
-                    bitmap.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    System.Diagnostics.Debug.WriteLine($"Warning: Could not dispose bitmap: {ex.Message}");
-                }
-            }
-        }
-
         #endregion
 
         #endregion
@@ -839,9 +568,9 @@ namespace ImgToText.Services
         {
             if (!_disposed)
             {
-                if (disposing)
+                if (disposing && _ownsPool)
                 {
-                    // Dispose managed resources here if any
+                    _pool.Dispose();
                 }
                 _disposed = true;
             }

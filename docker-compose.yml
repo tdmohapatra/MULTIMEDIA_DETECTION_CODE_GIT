@@ -1,0 +1,38 @@
+# STAR MULTIMEDIA v2.0 — Optional Container Dependencies
+# Runs Redis (cache/session) and the portable Python AI sidecar (FastAPI + ONNX Runtime).
+# Note: The ASP.NET Core main API uses Windows-native OpenCvSharp/Tesseract DLLs and runs
+# natively on Windows (see docs/INSTALLATION_GUIDE.md).
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: star-redis
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", ""]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  python-ai:
+    build:
+      context: ./python-ai
+    container_name: star-python-ai
+    environment:
+      STAR_AI_MODELS_DIR: /models
+      STAR_AI_PROVIDER: cpu
+      STAR_AI_WARMUP: "true"
+      STAR_AI_INTERNAL_TOKEN: ${STAR_AI_INTERNAL_TOKEN:-change-me-in-production}
+    volumes:
+      - "./TDM_MULTIMEDIA DOTNET CORE/ImgToText/Uploads/models:/models:ro"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped

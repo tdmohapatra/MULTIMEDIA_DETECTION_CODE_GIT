@@ -1,0 +1,179 @@
+@{
+    ViewData["Title"] = "STAR Vision";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR Vision</h1>
+        <p class="text-muted small mb-0">YOLOv8 ONNX detection, YuNet face detection, image &amp; video upload analysis, camera registry, and session export.</p>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <a class="btn btn-primary btn-sm" href="/ModelCanvas">Open Live Model Canvas</a>
+        <a class="btn btn-outline-info btn-sm" href="/SceneAnalysis">Scene Analysis</a>
+        <a class="btn btn-outline-secondary btn-sm" href="/DetectionView">Tracking &amp; Behavior</a>
+    </div>
+</div>
+
+<div class="star-advisory-banner mb-3">
+    <strong>Note:</strong> Facial-expression outputs (FER+) are advisory heuristic estimates only and not reliable evidence of internal emotion. Face <em>identification</em> is intentionally not implemented. Raw frames are not stored unless explicitly enabled.
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Image Analysis</h2>
+            <form id="visImgForm" class="d-flex flex-column gap-2">
+                <input id="visImgFile" type="file" accept="image/*" class="form-control form-control-sm" required />
+                <div class="d-flex align-items-center gap-2">
+                    <label for="visImgConf" class="small mb-0">Confidence</label>
+                    <input id="visImgConf" type="number" min="0.05" max="0.95" step="0.05" value="0.40" class="form-control form-control-sm" style="width:90px;" />
+                    <button type="submit" class="btn btn-primary btn-sm ms-auto">Analyze Image</button>
+                </div>
+            </form>
+            <div id="visImgOut" class="mt-3"></div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Video Upload Analysis (Sampled Frames)</h2>
+            <form id="visVidForm" class="d-flex flex-column gap-2">
+                <input id="visVidFile" type="file" accept=".mp4,.avi,.mov,.mkv,.webm" class="form-control form-control-sm" required />
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <label for="visMaxFrames" class="small mb-0">Max frames</label>
+                    <input id="visMaxFrames" type="number" min="1" max="60" value="10" class="form-control form-control-sm" style="width:72px;" />
+                    <label for="visSampleSec" class="small mb-0">Every (s)</label>
+                    <input id="visSampleSec" type="number" min="0.25" max="30" step="0.25" value="1" class="form-control form-control-sm" style="width:72px;" />
+                    <button type="submit" class="btn btn-info btn-sm ms-auto">Analyze Video</button>
+                </div>
+            </form>
+            <div id="visVidOut" class="mt-3"></div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Camera Sources</h2>
+            <form id="visCamForm" class="input-group input-group-sm mb-3">
+                <input id="visCamName" class="form-control" placeholder="New camera name" required />
+                <button class="btn btn-outline-info" type="submit">Add</button>
+            </form>
+            <div id="visCamerasList"></div>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="star-panel">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h2 class="h6 mb-0">Recent Vision Session Summaries</h2>
+                <button id="visRefreshSessions" type="button" class="btn btn-outline-secondary btn-sm">Refresh</button>
+            </div>
+            <div id="visSessionsList"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const imgOut = document.getElementById('visImgOut');
+    const vidOut = document.getElementById('visVidOut');
+    const camList = document.getElementById('visCamerasList');
+    const sessList = document.getElementById('visSessionsList');
+
+    async function loadCameras() {
+        camList.innerHTML = StarClient.loadingHtml();
+        try {
+            const data = await StarClient.get('/api/v2/vision/cameras');
+            if (!data.items?.length) { camList.innerHTML = StarClient.emptyHtml('No cameras registered.'); return; }
+            camList.innerHTML = data.items.map(c => `
+                <div class="d-flex justify-content-between align-items-center py-2 border-bottom" style="border-color:var(--border)!important;">
+                    <div><strong>${StarClient.esc(c.name)}</strong><div class="small text-muted">${StarClient.esc(c.sourceType)}</div></div>
+                    <button type="button" class="btn btn-sm ${c.recordingEnabled ? 'btn-warning' : 'btn-outline-secondary'}" data-rec-id="${StarClient.esc(c.id)}" data-rec-next="${!c.recordingEnabled}">
+                        ${c.recordingEnabled ? 'Recording ON' : 'Recording OFF'}
+                    </button>
+                </div>`).join('');
+            camList.querySelectorAll('[data-rec-id]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    await StarClient.patch(`/api/v2/vision/cameras/${btn.dataset.recId}/recording`, { enabled: btn.dataset.recNext === 'true' });
+                    loadCameras();
+                });
+            });
+        } catch (err) { camList.innerHTML = StarClient.errorHtml(err); }
+    }
+
+    async function loadSessions() {
+        sessList.innerHTML = StarClient.loadingHtml();
+        try {
+            const data = await StarClient.get('/api/v2/vision/sessions');
+            if (!data.items?.length) { sessList.innerHTML = StarClient.emptyHtml('No image/video analysis sessions yet.'); return; }
+            const base = StarClient.getApiBase();
+            sessList.innerHTML = `<div class="table-responsive"><table class="table table-sm small mb-0">
+                <thead><tr><th>Session</th><th>Type</th><th>Frames</th><th>Avg ms</th><th>Export</th></tr></thead>
+                <tbody>${data.items.map(s => `<tr>
+                    <td><code>${StarClient.esc(s.sessionId.slice(0, 14))}</code></td>
+                    <td>${StarClient.esc(s.sourceType)}</td>
+                    <td>${s.framesProcessed}</td>
+                    <td>${Number(s.avgInferenceMs).toFixed(1)}</td>
+                    <td>
+                        <a class="link-info me-2" target="_blank" href="${base}/api/v2/vision/sessions/${encodeURIComponent(s.sessionId)}/export?format=json">JSON</a>
+                        <a class="link-info" target="_blank" href="${base}/api/v2/vision/sessions/${encodeURIComponent(s.sessionId)}/export?format=csv">CSV</a>
+                    </td>
+                </tr>`).join('')}</tbody></table></div>`;
+        } catch (err) { sessList.innerHTML = StarClient.errorHtml(err); }
+    }
+
+    document.getElementById('visImgForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = document.getElementById('visImgFile').files[0];
+        if (!file) return;
+        imgOut.innerHTML = StarClient.loadingHtml('Running YOLOv8 + YuNet…');
+        try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const conf = document.getElementById('visImgConf').value;
+            const res = await StarClient.upload(`/api/v2/vision/analyze-image?confidence=${encodeURIComponent(conf)}`, fd);
+            const countText = Object.entries(res.counts || {}).map(([k, v]) => `${k}: ${v}`).join(', ') || 'None';
+            imgOut.innerHTML = `<div class="small">
+                <div><strong>Pipeline:</strong> ${StarClient.esc(res.pipeline || '—')} · <strong>Faces:</strong> ${res.faces ?? 0}</div>
+                <div><strong>Counts:</strong> ${StarClient.esc(countText)}</div>
+                <div><strong>Zone alerts (advisory):</strong> ${res.zoneAlerts?.length ?? 0}</div>
+            </div>`;
+            loadSessions();
+        } catch (err) { imgOut.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    document.getElementById('visVidForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const file = document.getElementById('visVidFile').files[0];
+        if (!file) return;
+        vidOut.innerHTML = StarClient.loadingHtml('Sampling video frames…');
+        try {
+            const fd = new FormData();
+            fd.append('file', file);
+            const maxF = document.getElementById('visMaxFrames').value;
+            const sec = document.getElementById('visSampleSec').value;
+            const res = await StarClient.upload(`/api/v2/vision/analyze-video?maxFrames=${encodeURIComponent(maxF)}&sampleEverySeconds=${encodeURIComponent(sec)}`, fd, { timeoutMs: 120000 });
+            const countText = Object.entries(res.summary?.labelCounts || {}).map(([k, v]) => `${k}: ${v}`).join(', ') || 'None';
+            vidOut.innerHTML = `<div class="small">
+                <div><strong>Frames analyzed:</strong> ${res.summary.framesProcessed} · <strong>Avg ms:</strong> ${res.summary.avgInferenceMs} · <strong>Provider:</strong> ${StarClient.esc(res.provider)}</div>
+                <div><strong>Detections:</strong> ${StarClient.esc(countText)}</div>
+            </div>`;
+            loadSessions();
+        } catch (err) { vidOut.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    document.getElementById('visCamForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = document.getElementById('visCamName');
+        await StarClient.post('/api/v2/vision/cameras', { name: input.value.trim(), sourceType: 'Webcam', recordingEnabled: false });
+        input.value = '';
+        loadCameras();
+    });
+
+    document.getElementById('visRefreshSessions').addEventListener('click', loadSessions);
+    loadCameras();
+    loadSessions();
+})();
+</script>
+}

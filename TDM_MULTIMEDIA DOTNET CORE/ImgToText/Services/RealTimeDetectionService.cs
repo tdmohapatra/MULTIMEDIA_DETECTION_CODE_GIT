@@ -11,6 +11,10 @@ using Microsoft.ML.OnnxRuntime;
 using OpenCvSharp;
 using OpenCvSharp.Dnn;
 using OpenCvSharp.Extensions;
+using STAR.AI.Imaging;
+using STAR.AI.Vision;
+using STAR.Application.Abstractions;
+using STAR.Domain.Entities;
 using STAR_MUTIMEDIA.Models;
 using STAR_MUTIMEDIA.Services.Plugins;
 using Tesseract;
@@ -31,11 +35,17 @@ namespace STAR_MUTIMEDIA.Services
         private readonly string _sessionProfilesPath;
         private readonly List<MonitoringOption> _availableMonitoringOptions;
         private Net? _yoloV8Net;
+        private OnnxRuntimeYoloDetector? _ortYoloDetector;
         private Net? _yunetFaceNet;
         private Net? _emotionFerPlusNet;
         private readonly object _yoloLoadLock = new object();
+        private readonly object _ortYoloLoadLock = new object();
         private readonly object _yunetLoadLock = new object();
         private readonly object _emotionLoadLock = new object();
+        private readonly object _yoloInferLock = new object();
+        private readonly object _yunetInferLock = new object();
+        private readonly object _emotionInferLock = new object();
+        private volatile int _yoloFixedInputSize;
         private bool _yoloLoadFailed;
         private bool _yunetLoadFailed;
         private bool _emotionLoadFailed;
@@ -43,11 +53,29 @@ namespace STAR_MUTIMEDIA.Services
         private volatile bool _yunetUsesOpenCl;
         private volatile bool _emotionUsesOpenCl;
         private readonly List<IDetectionPlugin> _detectionPlugins;
+        private readonly string _requestedInferenceProvider;
         private readonly string _inferenceProvider;
+        private readonly IDetectionEventWriter? _eventWriter;
+        private readonly System.Threading.Timer? _sessionEvictionTimer;
+        private static readonly TimeSpan DefaultSessionIdleTtl = TimeSpan.FromMinutes(30);
 
         public RealTimeDetectionService(string tessDataPath)
+            : this(tessDataPath, "cpu", null)
+        {
+        }
+
+        public RealTimeDetectionService(string tessDataPath, string inferenceProvider)
+            : this(tessDataPath, inferenceProvider, null)
+        {
+        }
+
+        public RealTimeDetectionService(string tessDataPath, string inferenceProvider, IDetectionEventWriter? eventWriter)
         {
             _tessDataPath = tessDataPath ?? throw new ArgumentNullException(nameof(tessDataPath));
+            _requestedInferenceProvider = string.IsNullOrWhiteSpace(inferenceProvider)
+                ? "cpu"
+                : inferenceProvider.Trim().ToLowerInvariant();
+            _eventWriter = eventWriter;
             _sessions = new ConcurrentDictionary<string, SessionData>();
             _sessionProfilesPath = Path.Combine(Directory.GetCurrentDirectory(), "Uploads", "session-profiles");
             Directory.CreateDirectory(_sessionProfilesPath);
@@ -71,6 +99,11 @@ namespace STAR_MUTIMEDIA.Services
             _availableMonitoringOptions = InitializeMonitoringOptions();
             WarmupModels();
             _inferenceProvider = DetermineInferenceProvider();
+            _sessionEvictionTimer = new System.Threading.Timer(
+                _ => CleanupExpiredSessions(DefaultSessionIdleTtl),
+                null,
+                TimeSpan.FromMinutes(5),
+                TimeSpan.FromMinutes(5));
         }
 
         // Reflects the backend actually applied to the loaded CvDnn nets after
@@ -78,6 +111,8 @@ namespace STAR_MUTIMEDIA.Services
         // OpenCV's DNN module has no DirectML backend, so this no longer probes ORT/DML.
         private string DetermineInferenceProvider()
         {
+            if (_ortYoloDetector != null)
+                return _ortYoloDetector.ActiveProvider;
             if (_yoloUsesOpenCl || _yunetUsesOpenCl || _emotionUsesOpenCl)
                 return "opencl";
             return "cpu";
@@ -87,7 +122,14 @@ namespace STAR_MUTIMEDIA.Services
         {
             try
             {
-                _ = GetOrLoadYoloV8();
+                if (_requestedInferenceProvider.StartsWith("ort", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = GetOrLoadOrtYoloDetector();
+                }
+                else
+                {
+                    _ = GetOrLoadYoloV8();
+                }
                 _ = GetOrLoadYuNetFace();
                 _ = GetOrLoadEmotionFerPlus();
             }
@@ -268,84 +310,38 @@ namespace STAR_MUTIMEDIA.Services
 
                 var decodeStopwatch = Stopwatch.StartNew();
 
-                // Convert base64 to image with validation
-                if (string.IsNullOrEmpty(frameData.ImageData))
+                // Cross-platform OpenCV decode (replaces System.Drawing/GDI+ round-trip).
+                using (var mat = OpenCvFrameDecoder.DecodeBase64DataUrl(frameData.ImageData))
                 {
-                    throw new ArgumentException("Image data is empty or null");
-                }
+                    decodeStopwatch.Stop();
+                    stageTimings.DecodeMs = decodeStopwatch.Elapsed.TotalMilliseconds;
 
-                var imageDataParts = frameData.ImageData.Split(',');
-                var base64Data = imageDataParts.Length > 1 ? imageDataParts[1] : imageDataParts[0];
+                    session.Stats.AverageBrightness = EstimateSceneBrightness(mat);
+                    var detectionStopwatch = Stopwatch.StartNew();
+                    using var processedMat = ProcessFrame(
+                        mat,
+                        session,
+                        notifications,
+                        logs,
+                        detectionData,
+                        frameData.ProcessingMode ?? "standard",
+                        frameData.SceneOptions,
+                        frameData.ClientHands);
+                    detectionStopwatch.Stop();
+                    stageTimings.DetectionMs = detectionStopwatch.Elapsed.TotalMilliseconds;
 
-                if (string.IsNullOrEmpty(base64Data))
-                {
-                    throw new ArgumentException("Invalid base64 image data");
-                }
-
-                var imageBytes = Convert.FromBase64String(base64Data);
-                if (imageBytes.Length == 0)
-                {
-                    throw new ArgumentException("Decoded image data is empty");
-                }
-
-                using (var ms = new MemoryStream(imageBytes))
-                {
-                    if (ms.Length == 0)
+                    var renderStopwatch = Stopwatch.StartNew();
+                    var shouldRenderAnnotated = frameData.ReturnAnnotatedImage ?? true;
+                    if (shouldRenderAnnotated)
                     {
-                        throw new ArgumentException("Memory stream is empty");
+                        result.ImageData = !processedMat.Empty()
+                            ? OpenCvFrameDecoder.EncodeJpegDataUrl(processedMat, quality: 80)
+                            : frameData.ImageData;
                     }
 
-                    using (var image = SD.Image.FromStream(ms))
-                    using (var bitmap = new SD.Bitmap(image))
-                    {
-                        // Convert to OpenCV Mat
-                        using (var mat = BitmapConverter.ToMat(bitmap))
-                        {
-                            if (mat.Empty())
-                            {
-                                throw new InvalidOperationException("Converted OpenCV mat is empty");
-                            }
-
-                            decodeStopwatch.Stop();
-                            stageTimings.DecodeMs = decodeStopwatch.Elapsed.TotalMilliseconds;
-
-                            session.Stats.AverageBrightness = EstimateSceneBrightness(mat);
-                            var detectionStopwatch = Stopwatch.StartNew();
-                            var processedMat = ProcessFrame(
-                                mat,
-                                session,
-                                notifications,
-                                logs,
-                                detectionData,
-                                frameData.ProcessingMode ?? "standard",
-                                frameData.SceneOptions,
-                                frameData.ClientHands);
-                            detectionStopwatch.Stop();
-                            stageTimings.DetectionMs = detectionStopwatch.Elapsed.TotalMilliseconds;
-
-                            var renderStopwatch = Stopwatch.StartNew();
-                            var outputMat = processedMat.Clone();
-                            // Convert back to base64 only if processing was successful
-                            if (!outputMat.Empty())
-                            {
-                                using (var processedBitmap = BitmapConverter.ToBitmap(outputMat))
-                                using (var outputMs = new MemoryStream())
-                                {
-                                    processedBitmap.Save(outputMs, SDI.ImageFormat.Jpeg);
-                                    result.ImageData = "data:image/jpeg;base64," + Convert.ToBase64String(outputMs.ToArray());
-                                }
-                            }
-                            else
-                            {
-                                // Use original image if processing failed
-                                result.ImageData = frameData.ImageData;
-                            }
-
-                            result.Detections = detectionData;
-                            renderStopwatch.Stop();
-                            stageTimings.RenderMs = renderStopwatch.Elapsed.TotalMilliseconds;
-                        }
-                    }
+                    result.Detections = detectionData;
+                    renderStopwatch.Stop();
+                    stageTimings.RenderMs = renderStopwatch.Elapsed.TotalMilliseconds;
                 }
 
                 var postAnalysisStopwatch = Stopwatch.StartNew();
@@ -382,7 +378,7 @@ namespace STAR_MUTIMEDIA.Services
                 result.MonitoringState = monitoringState;
                 result.HumanTracking = BuildHumanTrackingState(session, detectionData, session.Stats);
                 result.BehaviorAnalysis = BuildBehaviorAnalysis(detectionData, session.Stats, monitoringState);
-                AppendIntelligenceEvents(session, monitoringState, detectionData, result.BehaviorAnalysis);
+                AppendIntelligenceEvents(session, monitoringState, detectionData, result.BehaviorAnalysis, _eventWriter);
                 result.StageTimings = stageTimings;
                 result.DetectorHealth = GetDetectorHealth(sessionId);
                 if (string.Equals(frameData.ProcessingMode, "scene", StringComparison.OrdinalIgnoreCase))
@@ -514,14 +510,15 @@ namespace STAR_MUTIMEDIA.Services
 
         private VitalMetrics EstimateVitalMetrics(List<FaceDetection> faces)
         {
+            // Honest reporting: no validated rPPG/blink/stress model is currently wired.
             return new VitalMetrics
             {
-                HeartRate = 72 + new Random().Next(-10, 10),
-                StressLevel = "Low",
-                AttentionScore = 85.0,
-                EngagementLevel = "High",
-                BlinkRate = 15.0,
-                HeadPoseConfidence = 0.8
+                HeartRate = null,
+                StressLevel = "NotAvailable",
+                AttentionScore = 0.0,
+                EngagementLevel = "NotAvailable",
+                BlinkRate = 0.0,
+                HeadPoseConfidence = faces?.Count > 0 ? faces.Max(f => f.Confidence) : 0.0
             };
         }
 
@@ -907,79 +904,88 @@ namespace STAR_MUTIMEDIA.Services
             SessionData session,
             MonitoringState monitoringState,
             DetectionData detectionData,
-            BehaviorAnalysis behavior)
+            BehaviorAnalysis behavior,
+            IDetectionEventWriter? eventWriter = null)
         {
             if (session == null || monitoringState == null)
             {
                 return;
             }
 
+            static void Emit(SessionData s, IDetectionEventWriter? writer, string type, string severity, string message, Dictionary<string, string> ctx, double confidence = 0.0, string? label = null)
+            {
+                var now = DateTime.UtcNow;
+                s.PushEvent(new IntelligenceEvent
+                {
+                    Type = type,
+                    Severity = severity,
+                    Message = message,
+                    TimestampUtc = now,
+                    Context = ctx
+                });
+
+                writer?.TryEnqueue(new DetectionEvent
+                {
+                    EventType = type,
+                    Severity = severity,
+                    Label = label,
+                    Confidence = confidence,
+                    MetadataJson = JsonSerializer.Serialize(ctx),
+                    OccurredAtUtc = now
+                });
+            }
+
             if (monitoringState.OneEyeClosed)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "eye_close_alert",
-                    Severity = "Warning",
-                    Message = $"One eye closed: {monitoringState.OneEyeClosedSide}",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "eye_close_alert", "Warning",
+                    $"One eye closed: {monitoringState.OneEyeClosedSide}",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["side"] = monitoringState.OneEyeClosedSide ?? "unknown"
-                    }
-                });
+                    },
+                    monitoringState.OneEyeClosedConfidence,
+                    "eye");
             }
 
             if (!string.IsNullOrWhiteSpace(monitoringState.StableGesture)
                 && monitoringState.StableGesture.Contains("Raised", StringComparison.OrdinalIgnoreCase))
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "hand_raise_trigger",
-                    Severity = "Info",
-                    Message = "Hand raise trigger fired",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "hand_raise_trigger", "Info",
+                    "Hand raise trigger fired",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["gesture"] = monitoringState.StableGesture
-                    }
-                });
+                    },
+                    monitoringState.StableGestureConfidence,
+                    monitoringState.StableGesture);
             }
 
             if (behavior != null && behavior.EngagementLevel < 25)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "attention_drop",
-                    Severity = "Warning",
-                    Message = "Attention level dropped below threshold",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "attention_drop", "Warning",
+                    "Attention level dropped below threshold",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["engagement"] = behavior.EngagementLevel.ToString("0.0")
-                    }
-                });
+                    },
+                    behavior.EngagementLevel / 100.0);
             }
 
             var hands = detectionData?.Hands?.Count ?? 0;
             var objects = detectionData?.Objects?.Count ?? 0;
             if (hands > 0 && objects > 0)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "context_fusion",
-                    Severity = "Info",
-                    Message = "Person/gesture/object context fused",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "context_fusion", "Info",
+                    "Person/gesture/object context fused",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["hands"] = hands.ToString(),
                         ["objects"] = objects.ToString()
-                    }
-                });
+                    });
             }
         }
 
@@ -1285,7 +1291,11 @@ namespace STAR_MUTIMEDIA.Services
                 }
 
                 var scoreThreshold = (float)Math.Clamp(session.Settings.FaceConfidenceThreshold, 0.1, 0.95);
-                var faces = YuNetDecoder.Detect(yunetNet, processedFrame, scoreThreshold, 0.3f);
+                List<YuNetDecoder.DetectedFace> faces;
+                lock (_yunetInferLock)
+                {
+                    faces = YuNetDecoder.Detect(yunetNet, processedFrame, scoreThreshold, 0.3f);
+                }
 
                 detectionData.Faces.Clear();
                 detectionData.Eyes.Clear();
@@ -1404,7 +1414,7 @@ namespace STAR_MUTIMEDIA.Services
                 {
                     BBox = new BoundingBox { X = eyeRect.X, Y = eyeRect.Y, Width = eyeRect.Width, Height = eyeRect.Height },
                     Confidence = 0.75,
-                    State = "Open",
+                    State = "Unknown",
                     Gaze = gaze,
                     TrackId = detectionData.Eyes.Count
                 });
@@ -1889,7 +1899,7 @@ namespace STAR_MUTIMEDIA.Services
                     },
                     LastDetectedText = null,
                     CreatedAt = DateTime.UtcNow,
-                    LastFrameTime = DateTime.UtcNow,
+                    LastFrameTime = DateTime.MinValue,
                     ProcessingTimes = new Queue<double>(),
                     MovementHistory = new List<MovementVector>(),
                     InferenceProvider = _inferenceProvider
@@ -2004,6 +2014,28 @@ namespace STAR_MUTIMEDIA.Services
             }
         }
 
+        internal int CleanupExpiredSessions(TimeSpan maxIdle, DateTime? nowUtc = null)
+        {
+            var reference = nowUtc ?? DateTime.UtcNow;
+            var removed = 0;
+            foreach (var kv in _sessions)
+            {
+                var session = kv.Value;
+                var lastActivity = session.LastFrameTime > session.CreatedAt ? session.LastFrameTime : session.CreatedAt;
+                if (reference - lastActivity > maxIdle)
+                {
+                    if (_sessions.TryRemove(kv.Key, out var evicted))
+                    {
+                        PersistSessionProfile(evicted, "default");
+                        SafeDispose(evicted.PreviousFrame);
+                        SafeDispose(evicted.PreviousGrayFrame);
+                        removed++;
+                    }
+                }
+            }
+            return removed;
+        }
+
         public List<string> GetActiveSessions()
         {
             return _sessions.Keys.ToList();
@@ -2028,8 +2060,8 @@ namespace STAR_MUTIMEDIA.Services
                 FaceCascadeReady = status?.FaceCascadeReady ?? (_yunetFaceNet != null),
                 EyeCascadeReady = _yunetFaceNet != null,
                 HandCascadeReady = true,
-                SsdLoaded = status?.SsdLoaded ?? (_yoloV8Net != null),
-                SsdLoadFailed = _yoloLoadFailed
+                SsdLoaded = status?.SsdLoaded ?? (_ortYoloDetector != null || _yoloV8Net != null),
+                SsdLoadFailed = _yoloLoadFailed && _ortYoloDetector == null
             };
         }
 
@@ -2526,8 +2558,13 @@ namespace STAR_MUTIMEDIA.Services
                 using var resized = new Mat();
                 Cv2.Resize(gray, resized, new Size(64, 64));
                 using var blob = CvDnn.BlobFromImage(resized);
-                emotionNet.SetInput(blob);
-                using var output = emotionNet.Forward();
+                Mat output;
+                lock (_emotionInferLock)
+                {
+                    emotionNet.SetInput(blob);
+                    output = emotionNet.Forward();
+                }
+                using var _outputScope = output;
 
                 var logits = new float[FerPlusEmotionLabels.Length];
                 System.Runtime.InteropServices.Marshal.Copy(output.Data, logits, 0, logits.Length);
@@ -2591,15 +2628,63 @@ namespace STAR_MUTIMEDIA.Services
             };
         }
 
-        private HandGesture InferGestureFromLandmarkHeuristics(HandDetection hand)
+        internal static HandGesture InferGestureFromLandmarkHeuristics(HandDetection hand)
         {
-            var points = hand.Landmarks;
-            var spreadX = points.Max(p => p.X) - points.Min(p => p.X);
-            var spreadY = points.Max(p => p.Y) - points.Min(p => p.Y);
-            var spreadScore = Math.Clamp((spreadX + spreadY) / 2.0, 0.0, 1.0);
+            var points = hand.Landmarks ?? new List<LandmarkPoint>();
+            var minX = points.Count > 0 ? points.Min(p => p.X) : 0.0;
+            var maxX = points.Count > 0 ? points.Max(p => p.X) : 0.0;
+            var minY = points.Count > 0 ? points.Min(p => p.Y) : 0.0;
+            var maxY = points.Count > 0 ? points.Max(p => p.Y) : 0.0;
+            var spanX = Math.Max(1e-6, maxX - minX);
+            var spanY = Math.Max(1e-6, maxY - minY);
 
-            var type = spreadScore > 0.35 ? "OpenPalm" : "Fist";
-            var confidence = Math.Clamp(0.55 + spreadScore * 0.35, 0.1, 0.99);
+            string type;
+            double confidence;
+
+            if (points.Count >= 21)
+            {
+                var extended = 0;
+                var indexExtended = false;
+                var tipIds = new[] { 8, 12, 16, 20 };
+                var pipIds = new[] { 6, 10, 14, 18 };
+                for (var i = 0; i < tipIds.Length; i++)
+                {
+                    var isUp = points[tipIds[i]].Y < points[pipIds[i]].Y - (0.04 * spanY);
+                    if (isUp)
+                    {
+                        extended++;
+                        if (tipIds[i] == 8) indexExtended = true;
+                    }
+                }
+
+                // Thumb extension relative to pinky MCP (17) is scale- and mirror-invariant.
+                var thumbTipDist = Math.Abs(points[4].X - points[17].X);
+                var thumbIpDist = Math.Abs(points[3].X - points[17].X);
+                if (thumbTipDist > thumbIpDist + (0.05 * spanX))
+                {
+                    extended++;
+                }
+
+                type = extended switch
+                {
+                    <= 0 => "Fist",
+                    1 when indexExtended => "Pointing",
+                    1 => "OneFinger",
+                    2 => "TwoFingers",
+                    3 => "ThreeFingers",
+                    _ => "OpenPalm"
+                };
+                confidence = Math.Clamp(0.60 + (extended >= 4 || extended == 0 ? 0.25 : 0.15), 0.1, 0.99);
+            }
+            else
+            {
+                // Partial landmarks fallback: scale-invariant bbox aspect/height ratio relative to hand box.
+                var boxW = Math.Max(1e-6, hand.BBox?.Width ?? spanX);
+                var boxH = Math.Max(1e-6, hand.BBox?.Height ?? spanY);
+                var coverage = Math.Clamp((spanX / boxW + spanY / boxH) / 2.0, 0.0, 1.0);
+                type = coverage > 0.70 ? "OpenPalm" : "Fist";
+                confidence = Math.Clamp(0.50 + coverage * 0.25, 0.1, 0.99);
+            }
 
             return new HandGesture
             {
@@ -2607,7 +2692,13 @@ namespace STAR_MUTIMEDIA.Services
                 Handedness = hand.Handedness ?? "Unknown",
                 Type = type,
                 Confidence = confidence,
-                Meaning = type == "OpenPalm" ? "Open hand detected (landmark fusion)" : "Closed hand detected (landmark fusion)",
+                Meaning = type switch
+                {
+                    "OpenPalm" => "Open hand detected (landmark geometry)",
+                    "Pointing" => "Pointing gesture detected (landmark geometry)",
+                    "Fist" => "Closed hand detected (landmark geometry)",
+                    _ => $"{type} gesture detected (landmark geometry)"
+                },
                 KeyPoints = new List<LandmarkPoint>(points)
             };
         }
@@ -2665,7 +2756,9 @@ namespace STAR_MUTIMEDIA.Services
             {
                 if (disposing)
                 {
-                    // Dispose cascade classifiers
+                    _sessionEvictionTimer?.Dispose();
+                    // Dispose DNN / ONNX Runtime models
+                    _ortYoloDetector?.Dispose();
                     _yoloV8Net?.Dispose();
                     _yunetFaceNet?.Dispose();
                     _emotionFerPlusNet?.Dispose();

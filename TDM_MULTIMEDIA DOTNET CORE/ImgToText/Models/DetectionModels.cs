@@ -400,6 +400,8 @@ namespace STAR_MUTIMEDIA.Models
         public SceneProcessingOptions SceneOptions { get; set; } = new SceneProcessingOptions();
         /// <summary>Real hand landmarks from the browser's MediaPipe Hands solution (normalized [0,1] coords), one entry per detected hand.</summary>
         public List<ClientHandData> ClientHands { get; set; } = new List<ClientHandData>();
+        /// <summary>When false, skips server-side Mat->JPEG->Base64 re-encoding for clients that draw overlays locally.</summary>
+        public bool? ReturnAnnotatedImage { get; set; }
     }
 
     /// <summary>One hand's worth of MediaPipe Hands output, sent up from the client.</summary>

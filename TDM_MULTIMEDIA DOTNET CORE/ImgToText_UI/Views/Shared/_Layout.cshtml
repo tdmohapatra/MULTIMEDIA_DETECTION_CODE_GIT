@@ -1,92 +1,101 @@
-﻿<!DOCTYPE html>
+@{
+    var configuredApiBase = (ViewData["ApiBaseUrl"]?.ToString() ?? "http://localhost:5078").TrimEnd('/');
+}
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>@ViewData["Title"] - Multimedia UI</title>
+    <meta name="star-api-base" content="@configuredApiBase" />
+    <title>@ViewData["Title"] - STAR MULTIMEDIA v2.0</title>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/ImgToText_UI.styles.css" asp-append-version="true" />
     <!--spa-styles-start-->
     @await RenderSectionAsync("Styles", required: false)
 </head>
-<body class="app-body">
+<body class="app-body theme-dark">
+    <a class="visually-hidden-focusable btn btn-primary btn-sm position-fixed top-0 start-0 m-2" style="z-index:5000;" href="#spa-content">Skip to main content</a>
     <header class="app-header border-bottom shadow-sm">
-        <nav class="navbar navbar-expand-md navbar-dark bg-dark py-2">
-            <div class="container-fluid">
-                <a class="navbar-brand fw-semibold" asp-controller="Home" asp-action="Index">Multimedia UI</a>
+        <nav class="navbar navbar-expand-xl navbar-dark star-navbar py-2" aria-label="Primary navigation">
+            <div class="container-fluid px-3">
+                <a class="navbar-brand fw-bold d-flex align-items-center gap-2" asp-controller="Platform" asp-action="Dashboard">
+                    <span class="star-brand-dot" aria-hidden="true"></span>
+                    <span>STAR <span class="text-info fw-semibold">v2.0</span></span>
+                </a>
                 <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
                     <span class="navbar-toggler-icon"></span>
                 </button>
                 <div class="collapse navbar-collapse" id="mainNav">
-                    <ul class="navbar-nav me-auto mb-2 mb-md-0">
-                        <li class="nav-item">
-                            <a class="nav-link" asp-controller="Home" asp-action="Index">Home</a>
-                        </li>
+                    <ul class="navbar-nav me-auto mb-2 mb-xl-0 gap-xl-1">
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/Dashboard" href="/Dashboard">Dashboard</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/STARVision" href="/STARVision">STAR Vision</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/DocumentAI" href="/DocumentAI">Document AI</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/GestureControl" href="/GestureControl">Gesture Control</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/SafetyMonitor" href="/SafetyMonitor">Safety Monitor</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/AIResearchLab" href="/AIResearchLab">AI Research Lab</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/Analytics" href="/Analytics">Analytics</a></li>
+                        <li class="nav-item"><a class="nav-link" data-nav-match="/Settings" href="/Settings">Settings</a></li>
                         <li class="nav-item dropdown">
-                            <a class="nav-link dropdown-toggle" href="#" id="featuresDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">Features</a>
-                            <ul class="dropdown-menu dropdown-menu-dark" aria-labelledby="featuresDropdown">
-                                <li>
-                                    <a class="dropdown-item" asp-controller="DetectionClient" asp-action="DetectionView">Live tracking &amp; behavior</a>
-                                </li>
-                                <li>
-                                    <a class="dropdown-item" asp-controller="DetectionClient" asp-action="SceneAnalysis">Scene: humans / animals / objects</a>
-                                </li>
+                            <a class="nav-link dropdown-toggle" href="#" id="legacyDropdown" role="button" data-bs-toggle="dropdown" aria-expanded="false">Classic</a>
+                            <ul class="dropdown-menu dropdown-menu-dark" aria-labelledby="legacyDropdown">
+                                <li><a class="dropdown-item" asp-controller="Home" asp-action="Index">Landing Home</a></li>
+                                <li><a class="dropdown-item" asp-controller="DetectionClient" asp-action="DetectionView">Live tracking &amp; behavior</a></li>
+                                <li><a class="dropdown-item" asp-controller="DetectionClient" asp-action="SceneAnalysis">Scene analysis</a></li>
+                                <li><a class="dropdown-item" asp-controller="DetectionClient" asp-action="ModelCanvas">Model Canvas</a></li>
                                 <li><hr class="dropdown-divider" /></li>
-                                <li>
-                                    <a class="dropdown-item" asp-controller="Home" asp-action="Privacy">Privacy</a>
-                                </li>
+                                <li><a class="dropdown-item" asp-controller="Home" asp-action="Privacy">Privacy</a></li>
                             </ul>
                         </li>
                     </ul>
-                    <div class="d-flex align-items-center gap-2">
-                        <label class="small text-light mb-0" for="uiThemeSelect">Theme</label>
-                        <select id="uiThemeSelect" class="form-select form-select-sm" style="min-width:140px;">
+                    <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <span id="starApiStatusPill" class="star-status-pill" aria-live="polite">API …</span>
+                        <label class="visually-hidden" for="uiThemeSelect">Theme</label>
+                        <select id="uiThemeSelect" class="form-select form-select-sm" style="width:128px;">
+                            <option value="theme-dark">Dark</option>
+                            <option value="theme-light">Light</option>
                             <option value="theme-cyberpunk">Cyberpunk</option>
                             <option value="theme-neon">Neon</option>
-                            <option value="theme-minimal">Minimal</option>
                         </select>
                     </div>
                 </div>
             </div>
         </nav>
     </header>
-    <div class="container py-3 pb-5">
-        <main role="main" id="spa-content">
+    <div class="container-fluid px-3 px-md-4 py-3 pb-5 star-workspace">
+        <main role="main" id="spa-content" tabindex="-1">
             @RenderBody()
         </main>
     </div>
 
     <footer class="border-top footer app-footer text-muted small">
-        <div class="container py-2">
-            <span>&copy; @DateTime.UtcNow.Year Multimedia UI</span>
-            <span class="mx-2">·</span>
-            <a asp-controller="Home" asp-action="Privacy">Privacy</a>
-            <span class="mx-2">·</span>
-            <a asp-controller="DetectionClient" asp-action="DetectionView">Live detection</a>
+        <div class="container-fluid px-4 py-2 d-flex justify-content-between flex-wrap gap-2">
+            <span>&copy; @DateTime.UtcNow.Year STAR MULTIMEDIA v2.0 · Hybrid AI Platform (.NET 10)</span>
+            <span>
+                <a href="/Home/Privacy">Privacy</a>
+                <span class="mx-2">·</span>
+                <a href="/Settings">Settings</a>
+            </span>
         </div>
     </footer>
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
+    <script src="~/js/star-client.js" asp-append-version="true"></script>
     <script>
         (function () {
-            const storageKey = 'unified-theme';
+            const saved = localStorage.getItem(StarClient.THEME_KEY);
+            StarClient.applyTheme(saved === 'theme-minimal' ? 'theme-light' : (saved || 'theme-dark'));
             const select = document.getElementById('uiThemeSelect');
-            const allowed = ['theme-cyberpunk', 'theme-neon', 'theme-minimal'];
-            const saved = localStorage.getItem(storageKey);
-            const theme = allowed.includes(saved) ? saved : 'theme-cyberpunk';
-            document.body.classList.remove(...allowed);
-            document.body.classList.add(theme);
             if (select) {
-                select.value = theme;
-                select.addEventListener('change', () => {
-                    const next = allowed.includes(select.value) ? select.value : 'theme-cyberpunk';
-                    document.body.classList.remove(...allowed);
-                    document.body.classList.add(next);
-                    localStorage.setItem(storageKey, next);
-                });
+                select.addEventListener('change', () => StarClient.applyTheme(select.value));
             }
+            StarClient.highlightActiveNav();
+            StarClient.refreshShellStatus();
+            document.addEventListener('spa:navigated', () => {
+                StarClient.highlightActiveNav();
+                StarClient.refreshShellStatus();
+            });
         })();
     </script>
     <div id="spa-page-scripts" hidden>@await RenderSectionAsync("Scripts", required: false)</div>
