@@ -176,6 +176,16 @@ public sealed class DetectionEventWriter : BackgroundService, IDetectionEventWri
         try
         {
             await base.StopAsync(_drainCts.Token).ConfigureAwait(false);
+
+            // Fallback drain in case ExecuteAsync was cancelled before starting on a busy host.
+            var batchSize = Math.Max(1, _options.BatchSize);
+            var leftover = new List<DetectionEvent>(batchSize);
+            while (true)
+            {
+                DrainAvailable(leftover, batchSize);
+                if (leftover.Count == 0) break;
+                await FlushBatchWithRetryAsync(leftover, _drainCts.Token).ConfigureAwait(false);
+            }
         }
         finally
         {
