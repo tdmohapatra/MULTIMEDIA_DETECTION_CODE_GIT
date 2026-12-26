@@ -38,8 +38,7 @@
     <div class="col-lg-8">
         <h4 class="mb-2">Humans, animals &amp; objects in frame</h4>
         <p class="text-muted small">
-            Uses <code>processingMode: &quot;scene&quot;</code> on the API. VOC MobileNet-SSD when both model files are under the API <code>Uploads/models</code> folder; otherwise Haar hybrid (face, full-body, optional cat face cascade).
-            Frame timing logs: API <code>Uploads/frame-logs/&lt;sessionId&gt;.log</code>.
+            Uses <code>processingMode: &quot;scene&quot;</code> on the API. Primary detector is <strong>YOLOv8 ONNX</strong> (recommended). Legacy Haar/SSD controls below apply only if you switch the backend away from YOLO.
         </p>
         <a class="btn btn-outline-info btn-sm mb-2" asp-controller="DetectionClient" asp-action="ModelCanvas">Open Bigger Model Canvas Screen</a>
         <div class="scene-shell">
@@ -137,10 +136,10 @@
                     YOLO classes include: person, bicycle, car, motorcycle, bus, truck, cat, dog, bird, horse, cow, sheep and 60+ more COCO labels.
                 </small>
                 <div class="scene-status-grid">
-                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stSsd"></span>SSD model</div>
-                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stFace"></span>Face cascade</div>
-                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stBody"></span>Full-body cascade</div>
-                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stCat"></span>Cat cascade</div>
+                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stSsd"></span>Primary detector</div>
+                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stFace"></span>Face detector</div>
+                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stBody"></span>Legacy body</div>
+                    <div class="scene-status-item"><span class="scene-dot dot-off" id="stCat"></span>Legacy cat</div>
                 </div>
                 <pre id="sceneJson" class="small bg-dark text-info p-2 mt-2 border rounded" style="max-height:220px;overflow:auto;"></pre>
             </div>

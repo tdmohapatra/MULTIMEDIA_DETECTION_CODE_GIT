@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using STAR.Application.Abstractions;
 using STAR.Infrastructure.Persistence;
 using STAR_MUTIMEDIA.Services.Observability;
@@ -15,6 +16,8 @@ namespace STAR_MUTIMEDIA.Controllers
     {
         private readonly IMemoryMonitoringService _memory;
         private readonly IApplicationLoggingService _logs;
+        private readonly IConfiguration _config;
+        private readonly IHttpClientFactory? _httpClientFactory;
         private readonly IDetectionEventWriter? _eventWriter;
         private readonly IDbContextFactory<StarMultimediaDbContext>? _dbFactory;
         private readonly ICacheService? _cache;
@@ -22,12 +25,16 @@ namespace STAR_MUTIMEDIA.Controllers
         public SystemMonitoringController(
             IMemoryMonitoringService memory,
             IApplicationLoggingService logs,
+            IConfiguration config,
+            IHttpClientFactory? httpClientFactory = null,
             IDetectionEventWriter? eventWriter = null,
             IDbContextFactory<StarMultimediaDbContext>? dbFactory = null,
             ICacheService? cache = null)
         {
             _memory = memory;
             _logs = logs;
+            _config = config;
+            _httpClientFactory = httpClientFactory;
             _eventWriter = eventWriter;
             _dbFactory = dbFactory;
             _cache = cache;
@@ -104,6 +111,37 @@ namespace STAR_MUTIMEDIA.Controllers
             {
                 metrics = _cache?.GetMetrics()
             });
+        }
+
+        [HttpGet("python-ai")]
+        public async Task<IActionResult> PythonAi(CancellationToken ct)
+        {
+            var baseUrl = (_config["PythonAi:BaseUrl"] ?? "http://127.0.0.1:8000").TrimEnd('/');
+            var enabled = _config.GetValue<bool>("PythonAi:Enabled");
+            if (!enabled)
+            {
+                return Ok(new { enabled = false, reachable = false, baseUrl, status = "Disabled" });
+            }
+
+            try
+            {
+                var client = _httpClientFactory?.CreateClient("PythonAi") ?? new HttpClient();
+                client.Timeout = TimeSpan.FromSeconds(2);
+                var resp = await client.GetAsync($"{baseUrl}/ready", ct);
+                var body = await resp.Content.ReadAsStringAsync(ct);
+                return Ok(new
+                {
+                    enabled = true,
+                    reachable = resp.IsSuccessStatusCode,
+                    baseUrl,
+                    statusCode = (int)resp.StatusCode,
+                    detail = body
+                });
+            }
+            catch (Exception ex)
+            {
+                return Ok(new { enabled = true, reachable = false, baseUrl, status = "Unreachable", error = ex.Message });
+            }
         }
     }
 }

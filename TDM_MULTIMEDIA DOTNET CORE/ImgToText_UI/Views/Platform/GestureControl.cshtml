@@ -1,0 +1,116 @@
+@{
+    ViewData["Title"] = "Gesture Control";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR Gesture Control</h1>
+        <p class="text-muted small mb-0">Scale-invariant 21-point hand landmark classification, consecutive-frame smoothing, cooldown debouncing, and touchless navigation.</p>
+    </div>
+    <a class="btn btn-outline-info btn-sm" href="/ModelCanvas">Live MediaPipe Hands Canvas</a>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-3">Debounce Calibration</h2>
+            <form id="gestCalForm" class="d-flex flex-column gap-2">
+                <div>
+                    <label for="gestReqFrames" class="form-label small mb-1">Required consecutive frames</label>
+                    <input id="gestReqFrames" type="number" min="1" max="15" value="3" class="form-control form-control-sm" />
+                </div>
+                <div>
+                    <label for="gestCooldown" class="form-label small mb-1">Cooldown (ms)</label>
+                    <input id="gestCooldown" type="number" min="250" max="15000" step="250" value="2000" class="form-control form-control-sm" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm align-self-start">Apply Calibration</button>
+            </form>
+            <div id="gestCalMsg" class="small mt-2"></div>
+        </div>
+
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Add Custom Gesture Command</h2>
+            <form id="gestCreateForm" class="d-flex flex-column gap-2">
+                <input id="gName" class="form-control form-control-sm" placeholder="Profile name (e.g. GoAnalytics)" required />
+                <select id="gLabel" class="form-select form-select-sm">
+                    <option value="OpenPalm">OpenPalm</option>
+                    <option value="Fist">Fist</option>
+                    <option value="Pointing">Pointing</option>
+                    <option value="Victory">Victory</option>
+                    <option value="ThumbsUp">ThumbsUp</option>
+                </select>
+                <input id="gCmd" class="form-control form-control-sm" placeholder="Command (e.g. navigate:/Analytics)" required />
+                <button type="submit" class="btn btn-outline-info btn-sm align-self-start">Create Profile</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Configured Gesture Profiles</h2>
+            <div id="gestList"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const list = document.getElementById('gestList');
+    const calMsg = document.getElementById('gestCalMsg');
+
+    async function load() {
+        list.innerHTML = StarClient.loadingHtml();
+        try {
+            const data = await StarClient.get('/api/v2/gestures/profiles');
+            if (data.calibration) {
+                document.getElementById('gestReqFrames').value = data.calibration.requiredFrames;
+                document.getElementById('gestCooldown').value = data.calibration.cooldownMs;
+            }
+            if (!data.items?.length) { list.innerHTML = StarClient.emptyHtml('No gesture profiles configured.'); return; }
+            list.innerHTML = `<div class="table-responsive"><table class="table table-sm small mb-0">
+                <thead><tr><th>Name</th><th>Gesture</th><th>Command</th><th>Frames / Cooldown</th><th></th></tr></thead>
+                <tbody>${data.items.map(p => `<tr>
+                    <td><strong>${StarClient.esc(p.name)}</strong></td>
+                    <td><span class="badge bg-info text-dark">${StarClient.esc(p.gestureLabel)}</span></td>
+                    <td><code>${StarClient.esc(p.command)}</code></td>
+                    <td>${p.requiredFrames} / ${p.cooldownMs} ms</td>
+                    <td class="text-end"><button type="button" class="btn btn-outline-danger btn-sm py-0" data-del="${p.id}">Delete</button></td>
+                </tr>`).join('')}</tbody></table></div>`;
+            list.querySelectorAll('[data-del]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    await StarClient.del(`/api/v2/gestures/profiles/${btn.dataset.del}`);
+                    load();
+                });
+            });
+        } catch (err) { list.innerHTML = StarClient.errorHtml(err); }
+    }
+
+    document.getElementById('gestCalForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const res = await StarClient.post('/api/v2/gestures/calibrate', {
+            requiredFrames: Number(document.getElementById('gestReqFrames').value),
+            cooldownMs: Number(document.getElementById('gestCooldown').value)
+        });
+        calMsg.textContent = `Updated: ${res.requiredFrames} frames, ${res.cooldownMs} ms cooldown.`;
+        calMsg.className = 'small mt-2 text-success';
+    });
+
+    document.getElementById('gestCreateForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await StarClient.post('/api/v2/gestures/profiles', {
+            name: document.getElementById('gName').value.trim(),
+            gestureLabel: document.getElementById('gLabel').value,
+            command: document.getElementById('gCmd').value.trim(),
+            requiredFrames: Number(document.getElementById('gestReqFrames').value),
+            cooldownMs: Number(document.getElementById('gestCooldown').value)
+        });
+        document.getElementById('gName').value = '';
+        document.getElementById('gCmd').value = '';
+        load();
+    });
+
+    load();
+})();
+</script>
+}

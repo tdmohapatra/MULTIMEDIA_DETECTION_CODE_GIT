@@ -20,6 +20,7 @@ using Microsoft.EntityFrameworkCore;
 using STAR.Application.Abstractions;
 using STAR.Infrastructure.Caching;
 using STAR.Infrastructure.Persistence;
+using STAR.Infrastructure.Security;
 using STAR.Infrastructure.Storage;
 using STAR_MUTIMEDIA.Controllers;
 
@@ -136,10 +137,19 @@ builder.Services.AddCors(options =>
 });
 
 // ---------------------- CUSTOM SERVICE REGISTRATION ----------------------
+builder.Services.AddHttpClient("PythonAi", c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(10);
+});
+
+// Tesseract engine pool (reuses native engines across OCR requests)
+builder.Services.AddSingleton(_ => new TesseractEnginePool(effectiveTessDataPath, maxPerKey: 4));
+
 // Image text service
 builder.Services.AddScoped<IImageTextService>(provider =>
 {
-    return new ImageTextService(effectiveTessDataPath);
+    var pool = provider.GetRequiredService<TesseractEnginePool>();
+    return new ImageTextService(effectiveTessDataPath, pool);
 });
 
 // Test service is development-only to keep production container clean.
@@ -205,6 +215,10 @@ builder.Services.AddSingleton<ICacheService>(sp =>
 // Observability (production-grade logging + memory monitoring)
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddSingleton<IFileStorageService>(_ => new LocalFileStorageService(storageRootPath));
+builder.Services.AddSingleton<PlatformRuntimeStore>();
+builder.Services.AddSingleton(_ => new AuthTokenService(
+    builder.Configuration["Security:JwtSigningKey"],
+    builder.Configuration.GetValue<int?>("Security:TokenLifetimeMinutes") ?? 60));
 builder.Services.AddSingleton<IApplicationLoggingService, ApplicationLoggingService>();
 builder.Services.AddSingleton<IMemoryMonitoringService, MemoryMonitoringService>();
 builder.Services.AddHostedService<MemoryMonitoringBackgroundService>();

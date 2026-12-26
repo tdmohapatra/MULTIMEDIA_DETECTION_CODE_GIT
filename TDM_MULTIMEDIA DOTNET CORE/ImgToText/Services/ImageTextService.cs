@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using Tesseract;
 using ImageFormat = System.Drawing.Imaging.ImageFormat;
 using System.Runtime.InteropServices;
+using STAR.AI.Ocr;
 using STAR_MUTIMEDIA.Models;
 using Xceed.Words.NET;
 
@@ -16,9 +17,11 @@ namespace ImgToText.Services
     public class ImageTextService : IImageTextService, IDisposable
     {
         private readonly string _tessDataPath;
+        private readonly TesseractEnginePool _pool;
+        private readonly bool _ownsPool;
         private bool _disposed = false;
 
-        public ImageTextService(string tessDataPath)
+        public ImageTextService(string tessDataPath, TesseractEnginePool? pool = null)
         {
             _tessDataPath = tessDataPath ?? throw new ArgumentNullException(nameof(tessDataPath));
 
@@ -37,6 +40,17 @@ namespace ImgToText.Services
             {
                 System.Diagnostics.Debug.WriteLine($"Warning: Required language file not found at startup: {engPath}");
             }
+
+            if (pool != null)
+            {
+                _pool = pool;
+                _ownsPool = false;
+            }
+            else
+            {
+                _pool = new TesseractEnginePool(_tessDataPath, maxPerKey: 2);
+                _ownsPool = true;
+            }
         }
 
         public TextWithConfidence ExtractTextWithConfidence(string imagePath)
@@ -45,18 +59,16 @@ namespace ImgToText.Services
 
             try
             {
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                using (var img = Pix.LoadFromFile(imagePath))
-                using (var page = engine.Process(img))
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                using var img = Pix.LoadFromFile(imagePath);
+                using var page = lease.Engine.Process(img);
+                var text = CleanText(page.GetText());
+                var confidence = page.GetMeanConfidence();
+                return new TextWithConfidence
                 {
-                    var text = CleanText(page.GetText());
-                    var confidence = page.GetMeanConfidence();
-                    return new TextWithConfidence
-                    {
-                        Text = text ?? "No text detected",
-                        Confidence = confidence
-                    };
-                }
+                    Text = text ?? "No text detected",
+                    Confidence = confidence
+                };
             }
             catch (Exception ex)
             {
@@ -73,17 +85,13 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                {
-                    ConfigureEngineForText(engine);
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                ConfigureEngineForText(lease.Engine);
 
-                    using (var img = Pix.LoadFromFile(processedPath))
-                    using (var page = engine.Process(img, PageSegMode.Auto))
-                    {
-                        var result = CleanText(page.GetText());
-                        return result ?? "No text detected";
-                    }
-                }
+                using var img = Pix.LoadFromFile(processedPath);
+                using var page = lease.Engine.Process(img, PageSegMode.Auto);
+                var result = CleanText(page.GetText());
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -104,17 +112,13 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.Default))
-                {
-                    ConfigureEngineForText(engine);
+                using var lease = _pool.Lease("eng", EngineMode.Default);
+                ConfigureEngineForText(lease.Engine);
 
-                    using (var img = Pix.LoadFromFile(processedPath))
-                    using (var page = engine.Process(img, PageSegMode.SingleBlock))
-                    {
-                        var result = CleanText(page.GetText());
-                        return result ?? "No text detected";
-                    }
-                }
+                using var img = Pix.LoadFromFile(processedPath);
+                using var page = lease.Engine.Process(img, PageSegMode.SingleBlock);
+                var result = CleanText(page.GetText());
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -135,45 +139,39 @@ namespace ImgToText.Services
             {
                 processedPath = PreprocessAndSaveImage(imagePath);
 
-                using (var engine = CreateTesseractEngine("eng", EngineMode.TesseractAndLstm))
+                using var lease = _pool.Lease("eng", EngineMode.TesseractAndLstm);
+                ConfigureEngineForBlurredText(lease.Engine);
+
+                using var img = Pix.LoadFromFile(processedPath);
+                string result = null;
+
+                // Try multiple page segmentation modes
+                var segmentationModes = new[] {
+                    PageSegMode.Auto,
+                    PageSegMode.SingleBlock,
+                    PageSegMode.SingleLine,
+                    PageSegMode.SingleWord
+                };
+
+                foreach (var mode in segmentationModes)
                 {
-                    ConfigureEngineForBlurredText(engine);
-
-                    using (var img = Pix.LoadFromFile(processedPath))
+                    try
                     {
-                        string result = null;
-
-                        // Try multiple page segmentation modes
-                        var segmentationModes = new[] {
-                            PageSegMode.Auto,
-                            PageSegMode.SingleBlock,
-                            PageSegMode.SingleLine,
-                            PageSegMode.SingleWord
-                        };
-
-                        foreach (var mode in segmentationModes)
+                        using var page = lease.Engine.Process(img, mode);
+                        var currentResult = CleanText(page.GetText());
+                        if (!string.IsNullOrWhiteSpace(currentResult) && currentResult.Length >= 3)
                         {
-                            try
-                            {
-                                using (var page = engine.Process(img, mode))
-                                {
-                                    var currentResult = CleanText(page.GetText());
-                                    if (!string.IsNullOrWhiteSpace(currentResult) && currentResult.Length >= 3)
-                                    {
-                                        result = currentResult;
-                                        break;
-                                    }
-                                }
-                            }
-                            catch
-                            {
-                                // Continue with next mode
-                            }
+                            result = currentResult;
+                            break;
                         }
-
-                        return result ?? "No text detected";
+                    }
+                    catch
+                    {
+                        // Continue with next mode
                     }
                 }
+
+                return result ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -192,12 +190,10 @@ namespace ImgToText.Services
 
             try
             {
-                using (var engine = CreateTesseractEngine(language, EngineMode.Default))
-                using (var img = Pix.LoadFromFile(imagePath))
-                using (var page = engine.Process(img))
-                {
-                    return CleanText(page.GetText()) ?? "No text detected";
-                }
+                using var lease = _pool.Lease(language, EngineMode.Default);
+                using var img = Pix.LoadFromFile(imagePath);
+                using var page = lease.Engine.Process(img);
+                return CleanText(page.GetText()) ?? "No text detected";
             }
             catch (Exception ex)
             {
@@ -342,10 +338,10 @@ namespace ImgToText.Services
             try
             {
                 var imageBytes = File.ReadAllBytes(imagePath);
-                var processedBytes = PreprocessImageForTextExtraction(imageBytes);
+                var processedBytes = OpenCvOcrPreprocessor.PreprocessToPngBytes(imageBytes);
 
                 var processedPath = Path.Combine(
-                    Path.GetDirectoryName(imagePath),
+                    Path.GetDirectoryName(imagePath) ?? Path.GetTempPath(),
                     Path.GetFileNameWithoutExtension(imagePath) + "_processed.png");
 
                 File.WriteAllBytes(processedPath, processedBytes);
@@ -848,9 +844,9 @@ namespace ImgToText.Services
         {
             if (!_disposed)
             {
-                if (disposing)
+                if (disposing && _ownsPool)
                 {
-                    // Dispose managed resources here if any
+                    _pool.Dispose();
                 }
                 _disposed = true;
             }

@@ -1,0 +1,92 @@
+@{
+    ViewData["Title"] = "Dashboard";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR MULTIMEDIA v2.0 Workspace</h1>
+        <p class="text-muted small mb-0">Hybrid AI Platform · ASP.NET Core (.NET 10) · ONNX Runtime · SQL Server · Redis · FastAPI Python AI</p>
+    </div>
+    <button id="dashRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh Status</button>
+</div>
+
+<div id="dashKpis" class="star-kpi-grid mb-4">
+    <div class="star-kpi"><div class="star-kpi-label">Active Vision Sessions</div><div class="star-kpi-value" id="kpiSessions">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Cameras</div><div class="star-kpi-value" id="kpiCameras">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Document Jobs</div><div class="star-kpi-value" id="kpiDocs">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Safety Zones</div><div class="star-kpi-value" id="kpiZones">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Unack. Advisory Alerts</div><div class="star-kpi-value" id="kpiAlerts">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Benchmarks Run</div><div class="star-kpi-value" id="kpiBench">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Working Set (MB)</div><div class="star-kpi-value" id="kpiMem">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Cache Hit Rate</div><div class="star-kpi-value" id="kpiCache">—</div></div>
+</div>
+
+<div class="row g-3 mb-4">
+    <div class="col-lg-12">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Subsystem Readiness</h2>
+            <div id="dashServices" class="row g-2 small"></div>
+        </div>
+    </div>
+</div>
+
+<h2 class="h6 mb-3">Platform Modules</h2>
+<div class="star-module-grid">
+    <a class="star-module-card" href="/STARVision"><h3 class="h6 text-info mb-1">STAR Vision</h3><p class="small text-muted mb-0">Live webcam detection, image &amp; video analysis, tracking, and session export.</p></a>
+    <a class="star-module-card" href="/DocumentAI"><h3 class="h6 text-info mb-1">Document AI</h3><p class="small text-muted mb-0">Pooled Tesseract OCR, OpenCV preprocessing, batch OCR, compare, PDF/DOCX/CSV/JSON export.</p></a>
+    <a class="star-module-card" href="/GestureControl"><h3 class="h6 text-info mb-1">Gesture Control</h3><p class="small text-muted mb-0">21-point hand heuristics, debounced commands, calibration, and touchless navigation.</p></a>
+    <a class="star-module-card" href="/SafetyMonitor"><h3 class="h6 text-warning mb-1">Safety Monitor</h3><p class="small text-muted mb-0">Advisory polygon zone rules, intrusion event history, and alert acknowledgement.</p></a>
+    <a class="star-module-card" href="/AIResearchLab"><h3 class="h6 text-info mb-1">AI Research Lab</h3><p class="small text-muted mb-0">Model registry, provider selection, latency benchmarks, fixture eval, CSV/JSON export.</p></a>
+    <a class="star-module-card" href="/Analytics"><h3 class="h6 text-info mb-1">Analytics</h3><p class="small text-muted mb-0">Real application KPIs, detection distribution, OCR throughput, memory &amp; error trends.</p></a>
+    <a class="star-module-card" href="/Settings"><h3 class="h6 text-info mb-1">Settings</h3><p class="small text-muted mb-0">API endpoint override, dark/light theme, JWT sign-in, and diagnostics.</p></a>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const svcBox = document.getElementById('dashServices');
+
+    async function load() {
+        svcBox.innerHTML = StarClient.loadingHtml('Querying platform services…');
+        try {
+            const [summary, persist, cache, py] = await Promise.all([
+                StarClient.get('/api/v2/analytics/summary'),
+                StarClient.get('/api/system/persistence'),
+                StarClient.get('/api/system/cache'),
+                StarClient.get('/api/system/python-ai').catch(() => ({ enabled: false, status: 'Unavailable' }))
+            ]);
+
+            document.getElementById('kpiSessions').textContent = summary.activeSessions ?? 0;
+            document.getElementById('kpiCameras').textContent = summary.cameras ?? 0;
+            document.getElementById('kpiDocs').textContent = summary.documentJobs ?? 0;
+            document.getElementById('kpiZones').textContent = summary.safetyZones ?? 0;
+            document.getElementById('kpiAlerts').textContent = summary.unacknowledgedAlerts ?? 0;
+            document.getElementById('kpiBench').textContent = summary.benchmarksRun ?? 0;
+            document.getElementById('kpiMem').textContent = summary.memory?.workingSetMb != null ? Number(summary.memory.workingSetMb).toFixed(1) : '—';
+            const c = cache.metrics || summary.cache;
+            const totalLookups = (c?.hits || 0) + (c?.misses || 0);
+            document.getElementById('kpiCache').textContent = totalLookups > 0 ? `${Math.round((c.hits / totalLookups) * 100)}%` : '0%';
+
+            const cards = [
+                ['SQL Server Persistence', persist.databaseEnabled ? (persist.databaseConnected ? 'Connected' : 'Unreachable') : 'Disabled (standalone)', persist.databaseConnected],
+                ['Distributed Cache', c?.provider || 'Memory', true],
+                ['Python AI Sidecar', py.enabled ? (py.reachable ? 'Ready' : (py.status || 'Unreachable')) : 'Disabled (optional)', py.reachable],
+                ['OCR Engine Pool', `${summary.ocrEnginesCreated ?? 0} created / ${summary.ocrEnginesRented ?? 0} leased`, true]
+            ];
+            svcBox.innerHTML = cards.map(([title, status, ok]) => `
+                <div class="col-md-3 col-sm-6">
+                    <div class="p-2 rounded border" style="border-color:var(--border)!important;background:var(--bg-soft);">
+                        <div class="text-muted">${StarClient.esc(title)}</div>
+                        <div class="fw-semibold ${ok ? 'text-success' : 'text-warning'}">${StarClient.esc(status)}</div>
+                    </div>
+                </div>`).join('');
+        } catch (err) {
+            svcBox.innerHTML = StarClient.errorHtml(err);
+        }
+    }
+
+    document.getElementById('dashRefreshBtn').addEventListener('click', load);
+    load();
+})();
+</script>
+}

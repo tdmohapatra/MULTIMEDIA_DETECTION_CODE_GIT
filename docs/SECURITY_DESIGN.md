@@ -2,20 +2,21 @@
 
 ---
 
-## 1. Current Baseline Security Posture (Phase 0 Audit)
+## 1. Security Posture (Updated Phase 13 Verified)
 
-| Control | Current State | Gap / Action |
+| Control | Current State | Verification |
 |---|---|---|
-| Secrets in repo | Clean (0 regex matches in `*.json`/`*.cs`) | Maintain via `dotnet user-secrets` + CI secret scanning (`gitleaks`) |
-| Authentication / RBAC | **None** | Add ASP.NET Core Identity / cookie + JWT auth (Phase 13, start schema in Phase 3) |
-| Rate limiting | IP-based fixed window (`429`) | Add per-user/endpoint policies & Redis coordination for multi-instance |
-| Payload limits | `8–10 MB` API, `16–20 MB` multipart | Enforce per-endpoint limits + magic-byte file verification |
-| Upload path traversal | Checked in `ImgToTextController.TryBuildSafeUploadPath` | Replace filename-based downloads with opaque `ArtifactId` lookup in SQL Server |
-| CORS | Dev allows `localhost:5078/5080` + fallback `AllowAnyOrigin` | Enforce explicit origin allowlist; never combine `AllowAnyOrigin` + `AllowCredentials` |
-| `DetectionController_test` | Exposed in Production (500 DI error) | Remove or gate with `#if DEBUG` / env check (Phase 1) |
-| TLS / HTTPS | `UseHttpsRedirection()` active on HTTP-only local dev | Enable only when HTTPS endpoint is configured; enforce HSTS + TLS 1.2+ in deployed envs |
-| Audit logging | Only basic HTTP timing JSONL | Structured `AuditEvent` table + Serilog redaction |
-| Privacy (camera/face) | Local webcam processed in memory; 3 legacy PNGs committed | No raw frame storage by default; explicit recording toggle; no face *identification* |
+| Secrets in repo | Clean (0 hardcoded keys; ephemeral CSPRNG fallback if `Security:JwtSigningKey` unset) | CI secret scan (`gitleaks`) |
+| Authentication / RBAC | **Implemented:** `AuthTokenService` (PBKDF2-SHA512 210k iterations + HMAC-SHA256 JWT), roles `Viewer`/`Operator`/`Researcher`/`Admin`, gated by `Security:RequireAuth` (`true` in production template) | `Phase7To13PlatformTests` (`401`, `403`, tamper, expiry pass) |
+| Rate limiting | IP-based fixed window (`429`) | Configured via `Security:RateLimit` |
+| Payload & upload security | `8–10 MB` API, `16–20 MB` multipart + **magic-byte image signature verification** + video extension allowlist | `PlatformV2Controller` |
+| Storage isolation | `LocalFileStorageService` saves outside `wwwroot/` using GUID filenames + SHA-256 + traversal guard | `Phase2ModulesTests` |
+| CORS | Dev allows `localhost:5078`/`5080`; prod template uses explicit origin allowlist | Chromium Playwright verified (`0` CORS errors on `5080→5078`) |
+| `DetectionController_test` | Excluded outside Development via `ExcludeTestControllerFeatureProvider` | `ApiHostIntegrationTests` |
+| TLS / HTTPS | `UseHttpsRedirection()` gated by `Security:EnableHttpsRedirection` (`true` in prod template) | Configured |
+| Audit logging | Structured `AuditEvent` writes (when DB enabled) + async `ApplicationLoggingService` audit category (never logs passwords/tokens/frames/OCR text) | `PlatformV2Controller.WriteAuditAsync` |
+| Supply chain | **`0` vulnerable NuGet packages** across all 7 projects (`System.Security.Cryptography.Pkcs` pinned to `10.0.16`) | Verified via `dotnet list package --vulnerable --include-transitive` |
+| Privacy (camera/face) | Raw frames transient unless explicit toggle; no face *identification*; FER+ & Safety alerts explicitly marked `advisory: true` | Verified in UI + API |
 
 ---
 

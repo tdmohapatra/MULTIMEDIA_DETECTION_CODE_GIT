@@ -20,6 +20,7 @@ using Xunit.Abstractions;
 
 namespace STAR.Tests;
 
+[Collection("CwdSequential")]
 public class Phase3BenchmarkTests : IClassFixture<SqlServerTestDatabaseFixture>
 {
     private readonly SqlServerTestDatabaseFixture _fixture;

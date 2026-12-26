@@ -113,3 +113,25 @@ Isolated `StarMultimediaDb_Test_<guid>` on local **SQL Server 2022 Developer Edi
 | Inference `standard` (`ort-cpu`, `n=20`, DB **OFF** vs **ON**) | OFF: `21.8 ms` (`45.92 FPS`, P95 `26.7 ms`) · ON: **`20.3 ms` (`49.28 FPS`, P95 `24.7 ms`)** | No regression | **Pass (`0%` overhead)** |
 | Inference `yolo640` (`ort-cpu`, `n=20`, DB **OFF** vs **ON**) | OFF: `100.5 ms` (`9.95 FPS`, P95 `235.3 ms`) · ON: **`88.1 ms` (`11.35 FPS`, P95 `119.9 ms`)** | No regression | **Pass (`46/46` events persisted, `0` drops)** |
 | Process Working Set (benchmark run) | `190.7 MB → 229.2 MB` (`+38.5 MB`) | Bounded | **Pass** |
+
+---
+
+## 7. Phase 11–14 Live Benchmarks & 1-Minute Soak (`2026-12-27`)
+
+Executed against live `STAR_MUTIMEDIA.dll` (`.NET 10.0.302` Release, `http://localhost:5078`) via `scripts/benchmark-v2.ps1`, `/api/v2/lab/benchmarks`, and `scripts/soak-endurance.ps1`:
+
+| Benchmark | Measured Result | Notes |
+|---|---|---|
+| `yolov8n` (`ort-cpu`, `640`, `n=20`) | avg **`106.88 ms`** · P50 **`118.29 ms`** · P95 **`158.76 ms`** · **`9.36 FPS`** | Via `/api/v2/lab/benchmarks` |
+| `yolov8n` (`ort-dml-1` GTX 1650, `640`, `n=20`) | avg **`71.06 ms`** · P50 **`65.08 ms`** · P95 **`138.27 ms`** · **`14.07 FPS`** | **`26.4×` faster** than Phase 0 (`1,878.5 ms` / `0.53 FPS`) |
+| `yolov8n` (`ort-cpu`, `416` req → static `640`, `n=5`) | avg **`78.03 ms`** · P50 **`78.08 ms`** · P95 **`85.53 ms`** · **`12.82 FPS`** | Static `640×640` override confirmed (`inputSize: 640`) |
+| `GET /api/system/health` (`n=20`) | avg **`1.36 ms`** · P50 **`0.95 ms`** · P95 **`7.61 ms`** · P99 **`7.61 ms`** | **Pass** (`P95 <= 100 ms` target, `13×` headroom) |
+| `POST /api/v2/documents/jobs` (pooled Tesseract + OpenCV preproc, `n=5`) | avg **`2,184.4 ms`** · P50 **`2,120.9 ms`** · P95 **`2,450.3 ms`** | Real `1280×720` PNG image through CLAHE + adaptive threshold + OCR |
+| Concurrent `GET /api/v2/analytics/summary` (`4` jobs) | avg **`153.96 ms`** · P95 **`203.76 ms`** | PowerShell `Start-Job` cold-client overhead included |
+| **1-min live soak** (`soak-379e4fe8`, `250 ms` target interval) | `166` attempted / **`165` succeeded** / **`1` error** · avg **`48.72 ms`** · P50 **`22.24 ms`** · P95 **`104.47 ms`** · P99 **`214.07 ms`** · RSS **`268.16 → 331.75 MB`** (`+63.59 MB`) | Short live run executed here; **full 60-minute** soak script ready at `scripts/soak-endurance.ps1` |
+
+> **Honesty Notes:**
+> - **60-minute endurance test** was **not** executed wall-clock inside this session; `scripts/soak-endurance.ps1 -DurationMinutes 60` is provided to run on target deployment hardware.
+> - **YOLO `416` / `512` native weights** require `torch` + `ultralytics` export (not installed locally); bundled `yolov8n.onnx` enforces static `640×640`.
+> - **`1` error** occurred out of `166` requests during the 1-min soak (exact client timeout/rate-limit cause not isolated — investigate during full 60-min soak if reproducible).
+

@@ -1,0 +1,138 @@
+@{
+    ViewData["Title"] = "AI Research Lab";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR AI Research Lab</h1>
+        <p class="text-muted small mb-0">Model registry, provider comparison, repeatable ONNX Runtime benchmarking, fixture evaluation, and CSV/JSON export.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a id="labExportCsv" class="btn btn-outline-info btn-sm" target="_blank" href="#">Export CSV</a>
+        <a id="labExportJson" class="btn btn-outline-secondary btn-sm" target="_blank" href="#">Export JSON</a>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-3">Model Registry</h2>
+            <div id="labModelsBox"></div>
+        </div>
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Benchmark History &amp; Comparison</h2>
+            <div id="labBenchList"></div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-3">Run Live YOLOv8 Benchmark</h2>
+            <form id="labBenchForm" class="d-flex flex-column gap-2">
+                <select id="labProvider" class="form-select form-select-sm"></select>
+                <div class="d-flex gap-2">
+                    <select id="labSize" class="form-select form-select-sm">
+                        <option value="416">416 (overrides to 640 if static)</option>
+                        <option value="512">512 (overrides to 640 if static)</option>
+                        <option value="640" selected>640 (native)</option>
+                    </select>
+                    <input id="labRuns" type="number" min="1" max="50" value="5" class="form-control form-control-sm" style="width:85px;" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm align-self-start">Execute Benchmark</button>
+            </form>
+            <div id="labBenchStatus" class="mt-2 small"></div>
+        </div>
+
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Register Custom ONNX Metadata</h2>
+            <form id="labRegForm" class="d-flex flex-column gap-2">
+                <input id="regKey" class="form-control form-control-sm" placeholder="Model key (e.g. yolov8s-custom)" required />
+                <input id="regFile" class="form-control form-control-sm" placeholder="Filename inside Uploads/models" required />
+                <button type="submit" class="btn btn-outline-info btn-sm align-self-start">Register Model</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const base = StarClient.getApiBase();
+    document.getElementById('labExportCsv').href = `${base}/api/v2/lab/benchmarks/export?format=csv`;
+    document.getElementById('labExportJson').href = `${base}/api/v2/lab/benchmarks/export?format=json`;
+    const modelsBox = document.getElementById('labModelsBox');
+    const benchList = document.getElementById('labBenchList');
+    const status = document.getElementById('labBenchStatus');
+
+    async function load() {
+        modelsBox.innerHTML = StarClient.loadingHtml();
+        benchList.innerHTML = StarClient.loadingHtml();
+        try {
+            const [m, p, b] = await Promise.all([
+                StarClient.get('/api/v2/lab/models'),
+                StarClient.get('/api/v2/lab/providers'),
+                StarClient.get('/api/v2/lab/benchmarks')
+            ]);
+
+            const sel = document.getElementById('labProvider');
+            sel.innerHTML = (p.supported || ['ort-cpu']).map(x => `<option value="${StarClient.esc(x)}" ${x === p.active ? 'selected' : ''}>${StarClient.esc(x)}</option>`).join('');
+
+            modelsBox.innerHTML = `<div class="table-responsive"><table class="table table-sm small mb-0">
+                <thead><tr><th>Key</th><th>Version</th><th>Task</th><th>Shape</th><th>Status</th></tr></thead>
+                <tbody>${(m.items || []).map(x => `<tr>
+                    <td><strong>${StarClient.esc(x.modelKey)}</strong></td>
+                    <td>${StarClient.esc(x.version)}</td>
+                    <td>${StarClient.esc(x.taskType)}</td>
+                    <td><code>${StarClient.esc(x.inputShapeJson)}</code></td>
+                    <td>${x.exists ? `<span class="badge bg-success">${(x.sizeBytes / 1048576).toFixed(2)} MB</span>` : '<span class="badge bg-secondary">Missing</span>'}</td>
+                </tr>`).join('')}</tbody></table></div>`;
+
+            if (!b.items?.length) benchList.innerHTML = StarClient.emptyHtml('No benchmarks executed in this session yet.');
+            else {
+                benchList.innerHTML = `<div class="table-responsive"><table class="table table-sm small mb-0">
+                    <thead><tr><th>Provider</th><th>Size</th><th>Runs</th><th>Avg ms</th><th>P50</th><th>P95</th><th>FPS</th></tr></thead>
+                    <tbody>${b.items.map(x => `<tr>
+                        <td><code>${StarClient.esc(x.provider)}</code></td>
+                        <td>${x.inputSize}</td>
+                        <td>${x.runs}</td>
+                        <td>${x.avgMs}</td>
+                        <td>${x.p50Ms}</td>
+                        <td>${x.p95Ms}</td>
+                        <td><strong>${x.fps}</strong></td>
+                    </tr>`).join('')}</tbody></table></div>`;
+            }
+        } catch (err) {
+            modelsBox.innerHTML = StarClient.errorHtml(err);
+            benchList.innerHTML = StarClient.errorHtml(err);
+        }
+    }
+
+    document.getElementById('labBenchForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        status.innerHTML = StarClient.loadingHtml('Running ORT benchmark…');
+        try {
+            const res = await StarClient.post('/api/v2/lab/benchmarks', {
+                provider: document.getElementById('labProvider').value,
+                inputSize: Number(document.getElementById('labSize').value),
+                runs: Number(document.getElementById('labRuns').value)
+            }, { timeoutMs: 60000 });
+            status.innerHTML = `<span class="text-success">Done: ${res.provider} @@ ${res.inputSize} → avg ${res.avgMs} ms (${res.fps} FPS)</span>`;
+            load();
+        } catch (err) { status.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    document.getElementById('labRegForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        await StarClient.post('/api/v2/lab/models', {
+            modelKey: document.getElementById('regKey').value.trim(),
+            fileName: document.getElementById('regFile').value.trim()
+        });
+        document.getElementById('regKey').value = '';
+        document.getElementById('regFile').value = '';
+        load();
+    });
+
+    load();
+})();
+</script>
+}

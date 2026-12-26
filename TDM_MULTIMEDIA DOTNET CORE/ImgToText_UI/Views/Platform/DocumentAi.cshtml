@@ -1,0 +1,127 @@
+@{
+    ViewData["Title"] = "Document AI";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR Document AI</h1>
+        <p class="text-muted small mb-0">OpenCV preprocessing, pooled Tesseract OCR, batch processing, text editing, document compare, and TXT/JSON/CSV/PDF/DOCX exports.</p>
+    </div>
+</div>
+
+<div class="alert alert-info py-2 px-3 small mb-3">
+    <strong>PDF OCR note:</strong> Native PDF rasterization is not bundled in this build (<code>POST /api/v2/documents/pdf</code> returns HTTP 501). Convert PDF pages to PNG/JPEG images and upload them using Batch OCR below.
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-5">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-3">Single or Batch Image OCR</h2>
+            <form id="docUploadForm" class="d-flex flex-column gap-2">
+                <input id="docFiles" type="file" accept="image/*" multiple class="form-control form-control-sm" required />
+                <button type="submit" class="btn btn-primary btn-sm align-self-start">Run OCR</button>
+            </form>
+            <div id="docUploadStatus" class="mt-2"></div>
+        </div>
+
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Document Compare</h2>
+            <textarea id="cmpLeft" class="form-control form-control-sm mb-2" rows="3" placeholder="Left document text…"></textarea>
+            <textarea id="cmpRight" class="form-control form-control-sm mb-2" rows="3" placeholder="Right document text…"></textarea>
+            <button id="cmpBtn" type="button" class="btn btn-outline-info btn-sm">Compare Texts</button>
+            <div id="cmpOut" class="mt-2 small"></div>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="star-panel">
+            <div class="d-flex justify-content-between align-items-center gap-2 mb-3 flex-wrap">
+                <h2 class="h6 mb-0">Processed Documents</h2>
+                <div class="input-group input-group-sm" style="max-width:260px;">
+                    <input id="docSearchInput" class="form-control" placeholder="Search filename, class, text…" />
+                    <button id="docSearchBtn" type="button" class="btn btn-outline-info">Search</button>
+                </div>
+            </div>
+            <div id="docJobsList"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const jobsList = document.getElementById('docJobsList');
+    const uploadStatus = document.getElementById('docUploadStatus');
+
+    async function loadJobs() {
+        jobsList.innerHTML = StarClient.loadingHtml('Loading OCR jobs…');
+        try {
+            const q = document.getElementById('docSearchInput').value.trim();
+            const data = await StarClient.get(`/api/v2/documents/jobs${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+            if (!data.items?.length) { jobsList.innerHTML = StarClient.emptyHtml('No document OCR jobs yet.'); return; }
+            const base = StarClient.getApiBase();
+            jobsList.innerHTML = data.items.map(j => `
+                <div class="border rounded p-2 mb-2" style="border-color:var(--border)!important;background:var(--bg-soft);">
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                        <div><strong>${StarClient.esc(j.fileName)}</strong> <span class="badge bg-secondary">${StarClient.esc(j.documentClass)}</span> <span class="small text-muted">${Number(j.confidence).toFixed(1)}% · ${Number(j.processingMs || 0).toFixed(0)} ms</span></div>
+                        <div class="small">
+                            <a class="link-info me-2" target="_blank" href="${base}/api/v2/documents/jobs/${j.id}/export?format=txt">TXT</a>
+                            <a class="link-info me-2" target="_blank" href="${base}/api/v2/documents/jobs/${j.id}/export?format=json">JSON</a>
+                            <a class="link-info me-2" target="_blank" href="${base}/api/v2/documents/jobs/${j.id}/export?format=csv">CSV</a>
+                            <a class="link-info me-2" target="_blank" href="${base}/api/v2/documents/jobs/${j.id}/export?format=pdf">PDF</a>
+                            <a class="link-info" target="_blank" href="${base}/api/v2/documents/jobs/${j.id}/export?format=docx">DOCX</a>
+                        </div>
+                    </div>
+                    <textarea class="form-control form-control-sm mb-1" rows="3" data-doc-text="${j.id}">${StarClient.esc(j.extractedText)}</textarea>
+                    <button type="button" class="btn btn-outline-success btn-sm" data-save-doc="${j.id}">Save Edited Text</button>
+                </div>`).join('');
+
+            jobsList.querySelectorAll('[data-save-doc]').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const id = btn.dataset.saveDoc;
+                    const ta = jobsList.querySelector(`[data-doc-text="${id}"]`);
+                    await StarClient.put(`/api/v2/documents/jobs/${id}`, { extractedText: ta.value });
+                    btn.textContent = 'Saved';
+                    setTimeout(() => btn.textContent = 'Save Edited Text', 1200);
+                });
+            });
+        } catch (err) { jobsList.innerHTML = StarClient.errorHtml(err); }
+    }
+
+    document.getElementById('docUploadForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const files = Array.from(document.getElementById('docFiles').files || []);
+        if (!files.length) return;
+        uploadStatus.innerHTML = StarClient.loadingHtml(`Processing ${files.length} file(s)…`);
+        try {
+            const fd = new FormData();
+            if (files.length === 1) {
+                fd.append('file', files[0]);
+                const res = await StarClient.upload('/api/v2/documents/jobs', fd);
+                uploadStatus.innerHTML = `<div class="small text-success">Completed: ${StarClient.esc(res.job.fileName)} (${res.job.documentClass})</div>`;
+            } else {
+                files.slice(0, 10).forEach(f => fd.append('files', f));
+                const res = await StarClient.upload('/api/v2/documents/batch', fd, { timeoutMs: 90000 });
+                uploadStatus.innerHTML = `<div class="small text-success">Batch processed: ${res.count} file(s).</div>`;
+            }
+            loadJobs();
+        } catch (err) { uploadStatus.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    document.getElementById('docSearchBtn').addEventListener('click', loadJobs);
+    document.getElementById('cmpBtn').addEventListener('click', async () => {
+        const out = document.getElementById('cmpOut');
+        out.innerHTML = StarClient.loadingHtml('Comparing…');
+        try {
+            const res = await StarClient.post('/api/v2/documents/compare', {
+                leftText: document.getElementById('cmpLeft').value,
+                rightText: document.getElementById('cmpRight').value
+            });
+            out.innerHTML = `<div><strong>Similarity:</strong> ${(res.similarity * 100).toFixed(1)}% · <strong>Common lines:</strong> ${res.commonCount} · <strong>Only left:</strong> ${res.onlyLeft.length} · <strong>Only right:</strong> ${res.onlyRight.length}</div>`;
+        } catch (err) { out.innerHTML = StarClient.errorHtml(err); }
+    });
+
+    loadJobs();
+})();
+</script>
+}

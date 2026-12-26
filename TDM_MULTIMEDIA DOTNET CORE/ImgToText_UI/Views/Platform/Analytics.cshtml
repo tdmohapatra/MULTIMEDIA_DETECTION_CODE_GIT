@@ -1,0 +1,118 @@
+@{
+    ViewData["Title"] = "Analytics";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>STAR Analytics</h1>
+        <p class="text-muted small mb-0">Live measured platform metrics, detection distribution, OCR throughput, memory trends, and recent warnings/errors.</p>
+    </div>
+    <button id="anaRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh</button>
+</div>
+
+<div class="star-kpi-grid mb-3">
+    <div class="star-kpi"><div class="star-kpi-label">Vision Analyses</div><div class="star-kpi-value" id="anaVis">0</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">OCR Jobs</div><div class="star-kpi-value" id="anaOcr">0</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Avg OCR ms</div><div class="star-kpi-value" id="anaOcrMs">0</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">DB Events</div><div class="star-kpi-value" id="anaDb">—</div></div>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-6">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Top Detected Labels</h2>
+            <div id="anaLabels"></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Memory Working Set Trend (MB)</h2>
+            <canvas id="anaMemCanvas" width="540" height="170" class="w-100 rounded border" style="background:#050a14;border-color:var(--border)!important;"></canvas>
+        </div>
+    </div>
+    <div class="col-12">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Recent Warnings &amp; Errors</h2>
+            <div id="anaErrors"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const labelsBox = document.getElementById('anaLabels');
+    const errsBox = document.getElementById('anaErrors');
+    const canvas = document.getElementById('anaMemCanvas');
+    const ctx = canvas.getContext('2d');
+
+    function drawMem(history) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (!history?.length) {
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '13px sans-serif';
+            ctx.fillText('No memory samples recorded yet.', 16, 90);
+            return;
+        }
+        const vals = history.map(x => Number(x.workingSetMb || 0));
+        const max = Math.max(100, ...vals) * 1.1;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        vals.forEach((v, i) => {
+            const x = vals.length === 1 ? canvas.width / 2 : (i / (vals.length - 1)) * (canvas.width - 20) + 10;
+            const y = canvas.height - 16 - ((v / max) * (canvas.height - 32));
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '11px sans-serif';
+        ctx.fillText(`Peak ${Math.max(...vals).toFixed(1)} MB · Latest ${vals[vals.length - 1].toFixed(1)} MB`, 12, 16);
+    }
+
+    async function load() {
+        labelsBox.innerHTML = StarClient.loadingHtml();
+        errsBox.innerHTML = StarClient.loadingHtml();
+        try {
+            const [s, t] = await Promise.all([
+                StarClient.get('/api/v2/analytics/summary'),
+                StarClient.get('/api/v2/analytics/trends')
+            ]);
+            document.getElementById('anaVis').textContent = s.totalVisionAnalyses ?? 0;
+            document.getElementById('anaOcr').textContent = s.totalOcrJobs ?? 0;
+            document.getElementById('anaOcrMs').textContent = s.avgOcrMs ?? 0;
+            document.getElementById('anaDb').textContent = s.persistedDetectionEvents ?? 'N/A';
+
+            const entries = Object.entries(t.detectionLabels || {});
+            if (!entries.length) labelsBox.innerHTML = StarClient.emptyHtml('No detections recorded yet in this session.');
+            else {
+                const maxC = Math.max(...entries.map(e => e[1]));
+                labelsBox.innerHTML = entries.map(([label, count]) => `
+                    <div class="mb-2 small">
+                        <div class="d-flex justify-content-between"><span>${StarClient.esc(label)}</span><strong>${count}</strong></div>
+                        <div class="progress" style="height:6px;background:var(--bg-soft);"><div class="progress-bar bg-info" style="width:${Math.max(4, (count / maxC) * 100)}%"></div></div>
+                    </div>`).join('');
+            }
+
+            drawMem(t.memoryHistory || []);
+
+            if (!t.recentErrors?.length) errsBox.innerHTML = StarClient.emptyHtml('No warnings or errors in recent observability logs.');
+            else {
+                errsBox.innerHTML = t.recentErrors.map(e => `
+                    <div class="small py-1 border-bottom" style="border-color:var(--border)!important;">
+                        <span class="badge ${e.level === 'Error' ? 'bg-danger' : 'bg-warning text-dark'}">${StarClient.esc(e.level)}</span>
+                        <span class="text-muted mx-1">${new Date(e.timestampUtc).toLocaleTimeString()}</span>
+                        <strong>${StarClient.esc(e.category)}</strong>: ${StarClient.esc(e.message)}
+                    </div>`).join('');
+            }
+        } catch (err) {
+            labelsBox.innerHTML = StarClient.errorHtml(err);
+            errsBox.innerHTML = StarClient.errorHtml(err);
+        }
+    }
+
+    document.getElementById('anaRefreshBtn').addEventListener('click', load);
+    load();
+})();
+</script>
+}
