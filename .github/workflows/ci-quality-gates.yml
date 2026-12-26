@@ -20,12 +20,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup .NET
+      - name: Setup .NET 10
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
+          dotnet-version: "10.0.x"
 
       - name: Restore solution
         run: dotnet restore "TDM_MULTIMEDIA DOTNET CORE/ImgToText.sln"
@@ -38,11 +36,20 @@ jobs:
 
       - name: Start API for smoke checks
         run: |
-          $apiProj = "TDM_MULTIMEDIA DOTNET CORE/ImgToText/STAR_MUTIMEDIA.csproj"
-          $apiArgs = "run --project `"$apiProj`" --configuration Release --no-build --urls http://localhost:5078"
-          $p = Start-Process -FilePath "dotnet" -ArgumentList $apiArgs -PassThru
+          $apiDir = Resolve-Path "TDM_MULTIMEDIA DOTNET CORE/ImgToText"
+          $apiDll = Join-Path $apiDir "bin/Release/net10.0/STAR_MUTIMEDIA.dll"
+          $env:ASPNETCORE_ENVIRONMENT = "Development"
+          $env:Database__Enabled = "false"
+          $p = Start-Process -FilePath "dotnet" -ArgumentList @("`"$apiDll`"", "--urls", "http://localhost:5078") -WorkingDirectory $apiDir -PassThru
           Set-Content -Path "api.pid" -Value $p.Id
-          Start-Sleep -Seconds 12
+          for ($i = 0; $i -lt 30; $i++) {
+            try {
+              $h = Invoke-WebRequest -Uri "http://localhost:5078/api/detection/health" -UseBasicParsing -TimeoutSec 3
+              if ($h.StatusCode -eq 200) { break }
+            } catch {
+              Start-Sleep -Milliseconds 500
+            }
+          }
 
       - name: API smoke endpoints
         run: |
@@ -64,8 +71,8 @@ jobs:
         if: always()
         run: |
           if (Test-Path "api.pid") {
-            $pid = Get-Content "api.pid"
-            if ($pid) {
-              Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+            $apiProcessId = Get-Content "api.pid"
+            if ($apiProcessId) {
+              Stop-Process -Id $apiProcessId -Force -ErrorAction SilentlyContinue
             }
           }
