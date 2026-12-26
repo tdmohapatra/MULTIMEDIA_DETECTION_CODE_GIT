@@ -118,16 +118,24 @@ function stopPreviewLoop() {
 camBtn.addEventListener('click', async () => {
   const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
   const modeEl = document.getElementById('modelMode');
-  const saved = await chrome.storage.local.get(['starModelMode']);
+  const frameEl = document.getElementById('frameCtrl');
+  const trailEl = document.getElementById('trailCtrl');
+  const qualEl = document.getElementById('qualCtrl');
+  const saved = await chrome.storage.local.get(['starModelMode', 'starFrameCtrl', 'starTrailCtrl', 'starQualCtrl']);
   if (modeEl && saved.starModelMode) modeEl.value = saved.starModelMode;
+  if (frameEl && saved.starFrameCtrl) frameEl.value = saved.starFrameCtrl;
+  if (trailEl && saved.starTrailCtrl) trailEl.value = saved.starTrailCtrl;
+  if (qualEl && saved.starQualCtrl) qualEl.value = saved.starQualCtrl;
+  const syncCamSettings = async () => {
+    const m = modeEl ? modeEl.value : 'gesture';
+    const f = frameEl ? frameEl.value : '180';
+    const t = trailEl ? trailEl.value : '800';
+    const q = qualEl ? qualEl.value : '60';
+    await chrome.storage.local.set({ starModelMode: m, starFrameCtrl: f, starTrailCtrl: t, starQualCtrl: q });
+    await fetch(`${base}/api/v2/gestures/camera/mode?mode=${encodeURIComponent(m)}&detectIntervalMs=${f}&cooldownMs=${t}&jpegQuality=${q}`, { method: 'POST' }).catch(() => {});
+  };
+  [modeEl, frameEl, trailEl, qualEl].forEach(el => { if (el) el.onchange = syncCamSettings; });
   const mode = modeEl ? modeEl.value : 'gesture';
-  if (modeEl) {
-    modeEl.onchange = async () => {
-      const m = modeEl.value;
-      await chrome.storage.local.set({ starModelMode: m });
-      await fetch(`${base}/api/v2/gestures/camera/mode?mode=${encodeURIComponent(m)}`, { method: 'POST' }).catch(() => {});
-    };
-  }
   if (camTimer) {
     await fetch(`${base}/api/v2/gestures/camera/stop`, { method: 'POST' }).catch(() => {});
     stopPreviewLoop();

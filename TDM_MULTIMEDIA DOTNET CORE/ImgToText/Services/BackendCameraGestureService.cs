@@ -26,6 +26,10 @@ public sealed class BackendCameraGestureService : IDisposable
     public bool IsRunning => _isRunning;
     public string? LastError => _lastError;
     public string ProcessingMode { get; set; } = "gesture";
+    public int DetectIntervalMs { get; set; } = 180;
+    public int JpegQuality { get; set; } = 60;
+    public int PreviewDelayMs { get; set; } = 35;
+    public int CooldownMs { get; set; } = 800;
     public byte[]? GetLatestJpeg() => _latestJpeg;
 
     public bool Start(int deviceIndex = 0, string? mode = null)
@@ -92,11 +96,11 @@ public sealed class BackendCameraGestureService : IDisposable
                 }
 
                 Cv2.Resize(frame, small, new Size(240, 135));
-                Cv2.ImEncode(".jpg", small, out var jpg, new ImageEncodingParam(ImwriteFlags.JpegQuality, 60));
+                Cv2.ImEncode(".jpg", small, out var jpg, new ImageEncodingParam(ImwriteFlags.JpegQuality, Math.Clamp(JpegQuality, 20, 95)));
                 _latestJpeg = jpg;
 
                 var now = DateTime.UtcNow;
-                if ((inferTask == null || inferTask.IsCompleted) && now - lastDetectUtc >= TimeSpan.FromMilliseconds(180))
+                if ((inferTask == null || inferTask.IsCompleted) && now - lastDetectUtc >= TimeSpan.FromMilliseconds(Math.Clamp(DetectIntervalMs, 50, 1000)))
                 {
                     lastDetectUtc = now;
                     frameNum++;
@@ -119,7 +123,7 @@ public sealed class BackendCameraGestureService : IDisposable
                     }, ct);
                 }
 
-                await Task.Delay(35, ct).ConfigureAwait(false);
+                await Task.Delay(Math.Clamp(PreviewDelayMs, 15, 200), ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }

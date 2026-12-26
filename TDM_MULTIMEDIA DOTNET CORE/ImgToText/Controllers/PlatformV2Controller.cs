@@ -689,11 +689,28 @@ public sealed class PlatformV2Controller : ControllerBase
     }
 
     [HttpPost("gestures/camera/mode")]
-    public IActionResult SetBackendCameraMode([FromQuery] string mode = "gesture")
+    public IActionResult SetBackendCameraMode(
+        [FromQuery] string? mode = null,
+        [FromQuery] int? detectIntervalMs = null,
+        [FromQuery] int? jpegQuality = null,
+        [FromQuery] int? previewDelayMs = null,
+        [FromQuery] int? cooldownMs = null)
     {
         if (_bgCamera == null) return StatusCode(503, new { error = "Backend camera service unavailable." });
-        _bgCamera.ProcessingMode = string.IsNullOrWhiteSpace(mode) ? "gesture" : mode.Trim();
-        return Ok(new { running = _bgCamera.IsRunning, mode = _bgCamera.ProcessingMode });
+        if (!string.IsNullOrWhiteSpace(mode)) _bgCamera.ProcessingMode = mode.Trim();
+        if (detectIntervalMs.HasValue) _bgCamera.DetectIntervalMs = Math.Clamp(detectIntervalMs.Value, 50, 1000);
+        if (jpegQuality.HasValue) _bgCamera.JpegQuality = Math.Clamp(jpegQuality.Value, 20, 95);
+        if (previewDelayMs.HasValue) _bgCamera.PreviewDelayMs = Math.Clamp(previewDelayMs.Value, 15, 200);
+        if (cooldownMs.HasValue) _bgCamera.CooldownMs = Math.Clamp(cooldownMs.Value, 150, 5000);
+        return Ok(new
+        {
+            running = _bgCamera.IsRunning,
+            mode = _bgCamera.ProcessingMode,
+            detectIntervalMs = _bgCamera.DetectIntervalMs,
+            jpegQuality = _bgCamera.JpegQuality,
+            previewDelayMs = _bgCamera.PreviewDelayMs,
+            cooldownMs = _bgCamera.CooldownMs
+        });
     }
 
     [HttpPost("gestures/camera/stop")]

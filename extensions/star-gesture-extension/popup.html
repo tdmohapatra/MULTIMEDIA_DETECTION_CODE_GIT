@@ -145,6 +145,23 @@
           </select>
           <button id="camBtn" class="btn-sec" style="margin-top:0;padding:5px 8px;width:auto;" type="button">Open Camera</button>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;margin-top:5px;">
+          <select id="frameCtrl" title="Frame Control (Detect Interval)" style="padding:3px 4px;font-size:9px;">
+            <option value="100">FPS: Fast</option>
+            <option value="180" selected>FPS: Bal</option>
+            <option value="350">FPS: Eco</option>
+          </select>
+          <select id="trailCtrl" title="Trailing Duration (Cooldown)" style="padding:3px 4px;font-size:9px;">
+            <option value="400">Trail: 0.4s</option>
+            <option value="800" selected>Trail: 0.8s</option>
+            <option value="1500">Trail: 1.5s</option>
+          </select>
+          <select id="qualCtrl" title="Image Quality" style="padding:3px 4px;font-size:9px;">
+            <option value="40">Qual: Low</option>
+            <option value="60" selected>Qual: Med</option>
+            <option value="85">Qual: High</option>
+          </select>
+        </div>
       </div>
     </div>
   </div>
