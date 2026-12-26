@@ -11,6 +11,9 @@ using Microsoft.ML.OnnxRuntime;
 using OpenCvSharp;
 using OpenCvSharp.Dnn;
 using OpenCvSharp.Extensions;
+using STAR.AI.Imaging;
+using STAR.AI.Vision;
+using STAR.Application.Abstractions;
 using STAR_MUTIMEDIA.Models;
 using STAR_MUTIMEDIA.Services.Plugins;
 using Tesseract;
@@ -31,9 +34,11 @@ namespace STAR_MUTIMEDIA.Services
         private readonly string _sessionProfilesPath;
         private readonly List<MonitoringOption> _availableMonitoringOptions;
         private Net? _yoloV8Net;
+        private OnnxRuntimeYoloDetector? _ortYoloDetector;
         private Net? _yunetFaceNet;
         private Net? _emotionFerPlusNet;
         private readonly object _yoloLoadLock = new object();
+        private readonly object _ortYoloLoadLock = new object();
         private readonly object _yunetLoadLock = new object();
         private readonly object _emotionLoadLock = new object();
         private readonly object _yoloInferLock = new object();
@@ -98,6 +103,8 @@ namespace STAR_MUTIMEDIA.Services
         // OpenCV's DNN module has no DirectML backend, so this no longer probes ORT/DML.
         private string DetermineInferenceProvider()
         {
+            if (_ortYoloDetector != null)
+                return _ortYoloDetector.ActiveProvider;
             if (_yoloUsesOpenCl || _yunetUsesOpenCl || _emotionUsesOpenCl)
                 return "opencl";
             return "cpu";
@@ -107,7 +114,14 @@ namespace STAR_MUTIMEDIA.Services
         {
             try
             {
-                _ = GetOrLoadYoloV8();
+                if (_requestedInferenceProvider.StartsWith("ort", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = GetOrLoadOrtYoloDetector();
+                }
+                else
+                {
+                    _ = GetOrLoadYoloV8();
+                }
                 _ = GetOrLoadYuNetFace();
                 _ = GetOrLoadEmotionFerPlus();
             }
@@ -288,86 +302,38 @@ namespace STAR_MUTIMEDIA.Services
 
                 var decodeStopwatch = Stopwatch.StartNew();
 
-                // Convert base64 to image with validation
-                if (string.IsNullOrEmpty(frameData.ImageData))
+                // Cross-platform OpenCV decode (replaces System.Drawing/GDI+ round-trip).
+                using (var mat = OpenCvFrameDecoder.DecodeBase64DataUrl(frameData.ImageData))
                 {
-                    throw new ArgumentException("Image data is empty or null");
-                }
+                    decodeStopwatch.Stop();
+                    stageTimings.DecodeMs = decodeStopwatch.Elapsed.TotalMilliseconds;
 
-                var imageDataParts = frameData.ImageData.Split(',');
-                var base64Data = imageDataParts.Length > 1 ? imageDataParts[1] : imageDataParts[0];
+                    session.Stats.AverageBrightness = EstimateSceneBrightness(mat);
+                    var detectionStopwatch = Stopwatch.StartNew();
+                    using var processedMat = ProcessFrame(
+                        mat,
+                        session,
+                        notifications,
+                        logs,
+                        detectionData,
+                        frameData.ProcessingMode ?? "standard",
+                        frameData.SceneOptions,
+                        frameData.ClientHands);
+                    detectionStopwatch.Stop();
+                    stageTimings.DetectionMs = detectionStopwatch.Elapsed.TotalMilliseconds;
 
-                if (string.IsNullOrEmpty(base64Data))
-                {
-                    throw new ArgumentException("Invalid base64 image data");
-                }
-
-                var imageBytes = Convert.FromBase64String(base64Data);
-                if (imageBytes.Length == 0)
-                {
-                    throw new ArgumentException("Decoded image data is empty");
-                }
-
-                using (var ms = new MemoryStream(imageBytes))
-                {
-                    if (ms.Length == 0)
+                    var renderStopwatch = Stopwatch.StartNew();
+                    var shouldRenderAnnotated = frameData.ReturnAnnotatedImage ?? true;
+                    if (shouldRenderAnnotated)
                     {
-                        throw new ArgumentException("Memory stream is empty");
+                        result.ImageData = !processedMat.Empty()
+                            ? OpenCvFrameDecoder.EncodeJpegDataUrl(processedMat, quality: 80)
+                            : frameData.ImageData;
                     }
 
-                    using (var image = SD.Image.FromStream(ms))
-                    using (var bitmap = new SD.Bitmap(image))
-                    {
-                        // Convert to OpenCV Mat
-                        using (var mat = BitmapConverter.ToMat(bitmap))
-                        {
-                            if (mat.Empty())
-                            {
-                                throw new InvalidOperationException("Converted OpenCV mat is empty");
-                            }
-
-                            decodeStopwatch.Stop();
-                            stageTimings.DecodeMs = decodeStopwatch.Elapsed.TotalMilliseconds;
-
-                            session.Stats.AverageBrightness = EstimateSceneBrightness(mat);
-                            var detectionStopwatch = Stopwatch.StartNew();
-                            var processedMat = ProcessFrame(
-                                mat,
-                                session,
-                                notifications,
-                                logs,
-                                detectionData,
-                                frameData.ProcessingMode ?? "standard",
-                                frameData.SceneOptions,
-                                frameData.ClientHands);
-                            detectionStopwatch.Stop();
-                            stageTimings.DetectionMs = detectionStopwatch.Elapsed.TotalMilliseconds;
-
-                            var renderStopwatch = Stopwatch.StartNew();
-                            var shouldRenderAnnotated = frameData.ReturnAnnotatedImage ?? true;
-                            if (shouldRenderAnnotated)
-                            {
-                                using var outputMat = processedMat.Clone();
-                                if (!outputMat.Empty())
-                                {
-                                    using (var processedBitmap = BitmapConverter.ToBitmap(outputMat))
-                                    using (var outputMs = new MemoryStream())
-                                    {
-                                        processedBitmap.Save(outputMs, SDI.ImageFormat.Jpeg);
-                                        result.ImageData = "data:image/jpeg;base64," + Convert.ToBase64String(outputMs.ToArray());
-                                    }
-                                }
-                                else
-                                {
-                                    result.ImageData = frameData.ImageData;
-                                }
-                            }
-
-                            result.Detections = detectionData;
-                            renderStopwatch.Stop();
-                            stageTimings.RenderMs = renderStopwatch.Elapsed.TotalMilliseconds;
-                        }
-                    }
+                    result.Detections = detectionData;
+                    renderStopwatch.Stop();
+                    stageTimings.RenderMs = renderStopwatch.Elapsed.TotalMilliseconds;
                 }
 
                 var postAnalysisStopwatch = Stopwatch.StartNew();
@@ -2077,8 +2043,8 @@ namespace STAR_MUTIMEDIA.Services
                 FaceCascadeReady = status?.FaceCascadeReady ?? (_yunetFaceNet != null),
                 EyeCascadeReady = _yunetFaceNet != null,
                 HandCascadeReady = true,
-                SsdLoaded = status?.SsdLoaded ?? (_yoloV8Net != null),
-                SsdLoadFailed = _yoloLoadFailed
+                SsdLoaded = status?.SsdLoaded ?? (_ortYoloDetector != null || _yoloV8Net != null),
+                SsdLoadFailed = _yoloLoadFailed && _ortYoloDetector == null
             };
         }
 
@@ -2774,7 +2740,8 @@ namespace STAR_MUTIMEDIA.Services
                 if (disposing)
                 {
                     _sessionEvictionTimer?.Dispose();
-                    // Dispose DNN models
+                    // Dispose DNN / ONNX Runtime models
+                    _ortYoloDetector?.Dispose();
                     _yoloV8Net?.Dispose();
                     _yunetFaceNet?.Dispose();
                     _emotionFerPlusNet?.Dispose();

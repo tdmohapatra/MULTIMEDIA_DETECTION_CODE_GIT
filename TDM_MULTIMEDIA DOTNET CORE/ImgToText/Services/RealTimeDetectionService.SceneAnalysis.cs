@@ -5,6 +5,8 @@ using System.Linq;
 using System.Text;
 using OpenCvSharp;
 using OpenCvSharp.Dnn;
+using STAR.AI.Vision;
+using STAR.Application.Abstractions;
 using STAR_MUTIMEDIA.Models;
 
 namespace STAR_MUTIMEDIA.Services
@@ -67,6 +69,47 @@ namespace STAR_MUTIMEDIA.Services
                     // Leave the net on its default backend/target if even this fails.
                 }
                 return false;
+            }
+        }
+
+        private OnnxRuntimeYoloDetector? GetOrLoadOrtYoloDetector()
+        {
+            if (_ortYoloDetector != null)
+                return _ortYoloDetector;
+            if (_yoloLoadFailed)
+                return null;
+
+            lock (_ortYoloLoadLock)
+            {
+                if (_ortYoloDetector != null)
+                    return _ortYoloDetector;
+                if (_yoloLoadFailed)
+                    return null;
+
+                try
+                {
+                    var dir = Path.Combine(Directory.GetCurrentDirectory(), "Uploads", "models");
+                    if (!Directory.Exists(dir))
+                    {
+                        return null;
+                    }
+
+                    var model = Directory.GetFiles(dir, "*.onnx", SearchOption.TopDirectoryOnly)
+                        .OrderBy(f => f.Contains("yolov8n", StringComparison.OrdinalIgnoreCase) ? 0 :
+                                      f.Contains("yolov8s", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+                        .FirstOrDefault();
+                    if (string.IsNullOrWhiteSpace(model))
+                    {
+                        return null;
+                    }
+
+                    _ortYoloDetector = new OnnxRuntimeYoloDetector(model, _requestedInferenceProvider);
+                    return _ortYoloDetector;
+                }
+                catch
+                {
+                    return null;
+                }
             }
         }
 
@@ -227,6 +270,7 @@ namespace STAR_MUTIMEDIA.Services
             public int FrameWidth { get; init; }
             public int FrameHeight { get; init; }
             public Net? DetectionNet { get; set; }
+            public OnnxRuntimeYoloDetector? OrtYoloDetector { get; set; }
         }
 
         private sealed class YoloSceneDetectionStrategy : ISceneDetectionStrategy
@@ -236,6 +280,65 @@ namespace STAR_MUTIMEDIA.Services
 
             public void Execute(SceneStrategyContext context)
             {
+                if (context.OrtYoloDetector != null)
+                {
+                    try
+                    {
+                        var output = context.OrtYoloDetector.Detect(
+                            context.ProcessedFrameBgr,
+                            new YoloDetectionOptions(
+                                RequestedInputSize: context.Options.YoloInputSize,
+                                ConfidenceThreshold: context.Options.ObjectConfidenceThreshold,
+                                NmsThreshold: context.Options.YoloNmsThreshold,
+                                IncludeHuman: context.Options.IncludeHuman,
+                                IncludeAnimal: context.Options.IncludeAnimal,
+                                IncludeObject: context.Options.IncludeObject));
+
+                        if (!string.IsNullOrWhiteSpace(output.Warning))
+                        {
+                            context.Logs.Add(new SystemLog
+                            {
+                                Message = output.Warning,
+                                Timestamp = DateTime.UtcNow,
+                                Level = "Warning",
+                                Component = "SceneAnalysis"
+                            });
+                            context.Scene.Notes = $"{context.Scene.Notes} YoloInputFallback={context.Options.YoloInputSize}->{output.EffectiveInputSize};";
+                        }
+
+                        foreach (var e in output.Entities)
+                        {
+                            context.Scene.Entities.Add(new SceneEntity
+                            {
+                                Category = e.Category,
+                                Label = e.Label,
+                                Confidence = e.Confidence,
+                                BBox = new BoundingBox
+                                {
+                                    X = e.Box.X,
+                                    Y = e.Box.Y,
+                                    Width = e.Box.Width,
+                                    Height = e.Box.Height
+                                },
+                                Source = e.Source
+                            });
+                        }
+
+                        context.ExecutedSources.Add(SourceKey);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        context.Logs.Add(new SystemLog
+                        {
+                            Message = $"Scene ORT YOLO error: {ex.Message}",
+                            Timestamp = DateTime.UtcNow,
+                            Level = "Warning",
+                            Component = "SceneAnalysis"
+                        });
+                    }
+                }
+
                 if (context.DetectionNet == null)
                     return;
 
@@ -476,6 +579,10 @@ namespace STAR_MUTIMEDIA.Services
                 FaceCascadeReady = _yunetFaceNet != null
             };
 
+            var useOrt = _requestedInferenceProvider.StartsWith("ort", StringComparison.OrdinalIgnoreCase);
+            var ortYolo = runObjectModel && useOrt ? GetOrLoadOrtYoloDetector() : null;
+            var cvYolo = runObjectModel && ortYolo == null ? GetOrLoadYoloV8() : null;
+
             var context = new SceneStrategyContext
             {
                 Service = this,
@@ -489,9 +596,10 @@ namespace STAR_MUTIMEDIA.Services
                 ExecutedSources = executedSources,
                 FrameWidth = fw,
                 FrameHeight = fh,
-                DetectionNet = runObjectModel ? GetOrLoadYoloV8() : null
+                OrtYoloDetector = ortYolo,
+                DetectionNet = cvYolo
             };
-            scene.ModelStatus.SsdLoaded = context.DetectionNet != null;
+            scene.ModelStatus.SsdLoaded = context.OrtYoloDetector != null || context.DetectionNet != null;
 
             var strategies = new ISceneDetectionStrategy[]
             {

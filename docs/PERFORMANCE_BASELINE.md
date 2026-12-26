@@ -76,3 +76,25 @@ Same fixture (`camera_capture_20251008_230615.png`, `1280×720` PNG), Dev mode, 
 - **Root cause narrowed on `yolo640`:** Even on `Target.CPU`, OpenCV's `CvDnn` YOLOv8n graph exhibits wild `2.2–4.8 s` P95 tail spikes AND stalls `decodeMs` (`6.5 → 58–63 ms`), pointing to **OpenCV DNN internal thread-pool contention / thermal throttling** rather than OpenCL alone. Moving YOLO inference to **ONNX Runtime (CPU AVX2 / DirectML / CUDA GTX 1650)** with `Cv2.SetNumThreads(...)` tuning is now the top performance priority for Phase 2 / Phase 5.
 - **`MemoryMonitoringService.GetLatest()` verified live:** `MEM_LATEST_SRC=manual WS_MB=282.0` matched `MEM_RECENT0_SRC=manual WS_MB=282.0`.
 - **`benchmark-realtime.ps1` verified:** Runs cleanly on Windows PowerShell 5.1 (`Frames: 10`, default scheduler active → `Avg: 19.73 ms`, `50.69 FPS` incl. scheduled skips).
+
+---
+
+## 5. Phase 2 Measured Results (`STAR.AI` ONNX Runtime + `OpenCvFrameDecoder`, `2026-12-26`)
+
+Same fixture (`camera_capture_20251008_230615.png`, `1280×720` PNG), `.NET 10.0.302` Release, Dev mode, 3 warmup + `n=20` measured frames per case, `enableRoiScheduling=false`, `enableFrameRateControl=false`, `returnAnnotatedImage=false` (unless noted):
+
+| Provider | Mode | `ImageData` | Avg `ms` | P50 `ms` | P95 `ms` | P99 `ms` | Est. FPS | `decode` | `detect` | `render` | Working Set | Speedup vs Phase 0 |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `ort-cpu` | `standard` | `False` | `18.3` | `18.2` | `22.9` | `22.9` | `54.57` | `2.7` | `15.0` | `0.0` | `272.5 MB` | **`4.6×`** |
+| `ort-cpu` | `yolo640` | `False` | `127.1` | `126.5` | `161.1` | `161.1` | `7.87` | `2.6` | `123.8` | `0.0` | `272.5 MB` | **`14.8×`** |
+| `ort-cpu` | `yolo640` | `True` | `464.0` | `131.8` | `3,260.1` | `3,260.1` | `2.16` | `18.5` | `433.5` | `10.1` | `272.5 MB` | `4.0×` *(GC spike from JPEG+base64)* |
+| `ort-dml-0` | `standard` | `False` | **`17.0`** | `16.9` | **`18.8`** | `18.8` | **`58.95`** | `2.6` | `13.8` | `0.0` | `413.9 MB` | **`5.0×`** |
+| `ort-dml-0` | `yolo640` | `False` | `111.7` | `111.6` | `120.5` | `120.5` | `8.95` | `2.6` | `108.5` | `0.0` | `413.9 MB` | **`16.8×`** |
+| **`ort-dml-1`** | `standard` | `False` | `17.4` | `17.4` | `21.0` | `21.0` | `57.59` | `2.6` | `14.1` | `0.0` | **`266.1 MB`** | **`4.8×`** |
+| **`ort-dml-1`** | **`yolo640`** | `False` | **`95.7`** | **`95.9`** | **`101.7`** | **`101.7`** | **`10.45`** | `2.6` | **`92.6`** | `0.0` | **`266.1 MB`** | **`19.6×` avg / `39.7×` P95** |
+
+### Phase 2 Takeaways
+- **Decode optimization:** `OpenCvFrameDecoder` cut `decodeMs` from `6.5 ms → 2.6 ms` (`2.5×` faster, zero GDI+ allocations).
+- **Skip annotated JPEG (`returnAnnotatedImage: false`):** Eliminated `~10–17 ms` render **and** eliminated the `3.26 s` P95 GC/LOH stall (`P95: 3,260 ms → 161 ms` on `ort-cpu`, `101.7 ms` on `ort-dml-1`).
+- **Default provider policy:** `appsettings.json` defaults to portable **`ort-cpu`** (`127.1 ms`, `7.87 FPS`). Operators on dual-GPU Windows laptops with discrete NVIDIA/AMD GPU #1 can set `Inference__Provider=ort-dml-1` to hit **`95.7 ms` (`10.45 FPS`, P95 `101.7 ms`, `266.1 MB` RAM)**.
+- **Next step to hit `15–24 FPS` YOLO:** Export dynamic or dedicated `yolov8n_416.onnx` / `yolov8n_512.onnx` (Phase 5 `python-ai/` Ultralytics exporter) and send `640×360` JPEG frames from browser clients instead of `1280×720` PNG.

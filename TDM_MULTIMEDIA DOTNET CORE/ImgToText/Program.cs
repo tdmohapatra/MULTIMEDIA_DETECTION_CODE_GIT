@@ -16,6 +16,8 @@ using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using STAR.Application.Abstractions;
+using STAR.Infrastructure.Storage;
 using STAR_MUTIMEDIA.Controllers;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -27,7 +29,8 @@ var redisConnection = builder.Configuration.GetConnectionString("Redis");
 var maxApiRequestBytes = builder.Configuration.GetValue<long?>("Security:MaxApiRequestBytes") ?? (8 * 1024 * 1024);
 var maxMultipartBytes = builder.Configuration.GetValue<long?>("Security:MaxMultipartBytes") ?? (16 * 1024 * 1024);
 var enableHttpsRedirection = builder.Configuration.GetValue<bool?>("Security:EnableHttpsRedirection") ?? !builder.Environment.IsDevelopment();
-var inferenceProviderConfig = builder.Configuration["Inference:Provider"] ?? "cpu";
+var inferenceProviderConfig = builder.Configuration["Inference:Provider"] ?? "ort-cpu";
+var storageRootPath = builder.Configuration["Storage:RootPath"] ?? Path.Combine(Directory.GetCurrentDirectory(), "Storage");
 var ratePermitLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:PermitLimit") ?? 120;
 var rateWindowSeconds = builder.Configuration.GetValue<int?>("Security:RateLimit:WindowSeconds") ?? 60;
 var rateQueueLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:QueueLimit") ?? 20;
@@ -149,6 +152,8 @@ builder.Services.AddSingleton<IRealTimeDetectionService>(provider =>
 });
 
 // Observability (production-grade logging + memory monitoring)
+builder.Services.AddSingleton<IClock, SystemClock>();
+builder.Services.AddSingleton<IFileStorageService>(_ => new LocalFileStorageService(storageRootPath));
 builder.Services.AddSingleton<IApplicationLoggingService, ApplicationLoggingService>();
 builder.Services.AddSingleton<IMemoryMonitoringService, MemoryMonitoringService>();
 builder.Services.AddHostedService<MemoryMonitoringBackgroundService>();
