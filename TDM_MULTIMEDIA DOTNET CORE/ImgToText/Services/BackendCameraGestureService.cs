@@ -78,39 +78,45 @@ public sealed class BackendCameraGestureService : IDisposable
             var sessionId = $"bgcam-{Guid.NewGuid():N}"[..14];
             var frameNum = 0;
             var lastDetectUtc = DateTime.MinValue;
+            Task? inferTask = null;
 
             while (!ct.IsCancellationRequested && _isRunning)
             {
                 if (!cap.Read(frame) || frame.Empty())
                 {
-                    await Task.Delay(50, ct).ConfigureAwait(false);
+                    await Task.Delay(25, ct).ConfigureAwait(false);
                     continue;
                 }
 
-                Cv2.Resize(frame, small, new Size(320, 180));
-                Cv2.ImEncode(".jpg", small, out var jpg, new ImageEncodingParam(ImwriteFlags.JpegQuality, 70));
+                Cv2.Resize(frame, small, new Size(240, 135));
+                Cv2.ImEncode(".jpg", small, out var jpg, new ImageEncodingParam(ImwriteFlags.JpegQuality, 60));
                 _latestJpeg = jpg;
 
                 var now = DateTime.UtcNow;
-                if (now - lastDetectUtc >= TimeSpan.FromMilliseconds(250))
+                if ((inferTask == null || inferTask.IsCompleted) && now - lastDetectUtc >= TimeSpan.FromMilliseconds(180))
                 {
                     lastDetectUtc = now;
                     frameNum++;
-                    try
+                    var b64 = "data:image/jpeg;base64," + Convert.ToBase64String(jpg);
+                    var fn = frameNum;
+                    inferTask = Task.Run(async () =>
                     {
-                        await _detectionService.ProcessFrameAsync(new FrameData
+                        try
                         {
-                            SessionId = sessionId,
-                            FrameNumber = frameNum,
-                            ProcessingMode = "standard",
-                            ImageData = "data:image/jpeg;base64," + Convert.ToBase64String(jpg),
-                            ReturnAnnotatedImage = false
-                        }).ConfigureAwait(false);
-                    }
-                    catch { }
+                            await _detectionService.ProcessFrameAsync(new FrameData
+                            {
+                                SessionId = sessionId,
+                                FrameNumber = fn,
+                                ProcessingMode = "standard",
+                                ImageData = b64,
+                                ReturnAnnotatedImage = false
+                            }).ConfigureAwait(false);
+                        }
+                        catch { }
+                    }, ct);
                 }
 
-                await Task.Delay(75, ct).ConfigureAwait(false);
+                await Task.Delay(35, ct).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) { }

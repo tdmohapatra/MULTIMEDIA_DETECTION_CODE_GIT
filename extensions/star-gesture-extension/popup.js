@@ -97,7 +97,7 @@ function startPreviewLoop(base) {
   camBtn.textContent = 'Close Camera';
   camTimer = setInterval(() => {
     camImg.src = `${base}/api/v2/gestures/preview?t=${Date.now()}`;
-  }, 120);
+  }, 60);
 }
 
 function stopPreviewLoop() {
