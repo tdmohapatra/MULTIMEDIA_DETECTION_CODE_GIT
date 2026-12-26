@@ -131,9 +131,9 @@ camBtn.addEventListener('click', async () => {
         });
       } catch { }
     }, 350);
-  } catch {
-    // Permission not granted yet for this extension origin: open camera.html once so Chrome shows the prompt.
-    chrome.tabs.create({ url: chrome.runtime.getURL('camera.html') });
+  } catch (err) {
+    liveGest.textContent = 'Use Side Panel for Camera';
+    liveAct.textContent = err?.name || 'Blocked in popup';
   }
 });
 
