@@ -122,3 +122,18 @@ Authenticated via shared internal service token (`X-Internal-Token` from environ
   "zones": []
 }
 ```
+
+
+---
+
+## Implemented v2.0 API Surface (Verified `2026-12-27`)
+
+All `/api/*` routes (both legacy and `/api/v2/*`) enforce Bearer JWT authentication when `Security:RequireAuth=true` (except `/api/v2/auth/login`, `/api/system/health`, `/api/detection/health`, and `/ready`). When `Database:Enabled=true`, `PlatformPersistenceBridge` persists/reads v2 entities in SQL Server (`StarMultimediaDb`).
+
+- **Auth & RBAC:** `POST /api/v2/auth/login`, `GET /api/v2/auth/me`, `POST /api/v2/auth/users` (`Admin`)
+- **Vision:** `GET/POST /api/v2/vision/cameras`, `PATCH /api/v2/vision/cameras/{id}/recording`, `POST /api/v2/vision/analyze-image`, `POST /api/v2/vision/analyze-video`, `GET /api/v2/vision/sessions`, `GET /api/v2/vision/sessions/{sessionId}/export?format=json|csv`
+- **Document AI:** `POST /api/v2/documents/jobs`, `POST /api/v2/documents/batch`, `POST /api/v2/documents/pdf` (returns `501` honestly without native PDF rasterizer), `GET /api/v2/documents/jobs?q=`, `PUT /api/v2/documents/jobs/{id}`, `POST /api/v2/documents/compare`, `GET /api/v2/documents/jobs/{id}/export?format=txt|json|csv|pdf|docx` (MIT `DocumentFormat.OpenXml`)
+- **Gestures:** `GET/POST /api/v2/gestures/profiles`, `DELETE /api/v2/gestures/profiles/{id}`, `POST /api/v2/gestures/calibrate`, `POST /api/v2/gestures/classify`
+- **Safety Monitor (advisory):** `GET/POST /api/v2/safety/zones`, `PATCH /api/v2/safety/zones/{id}/toggle`, `DELETE /api/v2/safety/zones/{id}`, `GET /api/v2/safety/alerts`, `POST /api/v2/safety/alerts/{id}/acknowledge`
+- **Research Lab:** `GET/POST /api/v2/lab/models`, `GET /api/v2/lab/providers`, `POST/GET /api/v2/lab/benchmarks`, `GET /api/v2/lab/benchmarks/export?format=json|csv`, `POST /api/v2/lab/evaluate`, `POST /api/v2/lab/python-detect` (optional sidecar delegation via `X-Internal-Token`)
+- **Analytics & System:** `GET /api/v2/analytics/summary`, `GET /api/v2/analytics/trends`, `GET /api/system/persistence`, `GET /api/system/cache`, `GET /api/system/python-ai`

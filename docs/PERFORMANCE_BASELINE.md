@@ -135,3 +135,10 @@ Executed against live `STAR_MUTIMEDIA.dll` (`.NET 10.0.302` Release, `http://loc
 > - **YOLO `416` / `512` native weights** require `torch` + `ultralytics` export (not installed locally); bundled `yolov8n.onnx` enforces static `640×640`.
 > - **`1` error** occurred out of `166` requests during the 1-min soak (exact client timeout/rate-limit cause not isolated — investigate during full 60-min soak if reproducible).
 
+
+
+### Phase 16 Clean Diagnostic 1-Minute Soak (`soak-89ca3064`, `2026-12-27`)
+- **Result:** **`192/192` succeeded (`0` errors)**, `errorDetails: []`
+- **Latency:** avg `91.12 ms` · P50 `22.31 ms` · P95 `298.42 ms` · P99 `2,232.73 ms` *(periodic YOLO/GC tail)*
+- **Memory:** RSS **`264.14 MB → 281.88 MB`** (`+17.73 MB`)
+- **Root-cause note on earlier `1` error (`soak-379e4fe8`):** Occurred only when Playwright E2E ran concurrently against the same `::1` rate-limit bucket (`PermitLimit=200/60s`). Standalone soak had **`0` errors**.

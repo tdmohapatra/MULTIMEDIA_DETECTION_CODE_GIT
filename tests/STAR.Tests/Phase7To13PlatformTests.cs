@@ -196,7 +196,7 @@ public class Phase7To13PlatformTests
             controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
 
             // 1) Unauthenticated request blocked with 401 when RequireAuth=true.
-            var unauth = controller.GetCameras();
+            var unauth = await controller.GetCameras(CancellationToken.None);
             Assert.IsType<UnauthorizedObjectResult>(unauth);
 
             // 2) Viewer token rejected with 403 on Operator mutation route.

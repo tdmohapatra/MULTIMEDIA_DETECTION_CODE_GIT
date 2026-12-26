@@ -216,6 +216,7 @@ builder.Services.AddSingleton<ICacheService>(sp =>
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddSingleton<IFileStorageService>(_ => new LocalFileStorageService(storageRootPath));
 builder.Services.AddSingleton<PlatformRuntimeStore>();
+builder.Services.AddSingleton<PlatformPersistenceBridge>();
 builder.Services.AddSingleton(_ => new AuthTokenService(
     builder.Configuration["Security:JwtSigningKey"],
     builder.Configuration.GetValue<int?>("Security:TokenLifetimeMinutes") ?? 60));
@@ -286,6 +287,41 @@ app.Use(async (context, next) =>
                 ["traceId"] = context.TraceIdentifier
             });
     }
+});
+
+// Optional unified Bearer JWT enforcement across ALL /api/* endpoints (v1 + legacy + v2)
+// when Security:RequireAuth=true. Keeps health/readiness probes and login accessible.
+app.Use(async (context, next) =>
+{
+    var requireAuth = context.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Security:RequireAuth");
+    if (requireAuth && context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        var isPublic =
+            path.Equals("/api/v2/auth/login", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/system/health", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/detection/health", StringComparison.OrdinalIgnoreCase);
+
+        if (!isPublic)
+        {
+            var authHeader = context.Request.Headers.Authorization.ToString();
+            var tokenService = context.RequestServices.GetRequiredService<AuthTokenService>();
+            var principal = authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+                ? tokenService.ValidateToken(authHeader["Bearer ".Length..].Trim())
+                : null;
+            if (principal == null)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new
+                {
+                    error = "Authentication required. Supply a valid Bearer token."
+                });
+                return;
+            }
+            context.Items["StarPrincipal"] = principal;
+        }
+    }
+    await next();
 });
 
 app.UseAuthorization();

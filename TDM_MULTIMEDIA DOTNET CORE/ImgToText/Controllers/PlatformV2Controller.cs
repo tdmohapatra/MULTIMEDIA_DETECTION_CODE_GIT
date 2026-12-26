@@ -41,6 +41,8 @@ public sealed class PlatformV2Controller : ControllerBase
     private readonly TesseractEnginePool? _ocrPool;
     private readonly IDetectionEventWriter? _eventWriter;
     private readonly IDbContextFactory<StarMultimediaDbContext>? _dbFactory;
+    private readonly PlatformPersistenceBridge _bridge;
+    private readonly IHttpClientFactory? _httpClientFactory;
 
     public PlatformV2Controller(
         PlatformRuntimeStore store,
@@ -54,7 +56,9 @@ public sealed class PlatformV2Controller : ControllerBase
         IConfiguration config,
         TesseractEnginePool? ocrPool = null,
         IDetectionEventWriter? eventWriter = null,
-        IDbContextFactory<StarMultimediaDbContext>? dbFactory = null)
+        IDbContextFactory<StarMultimediaDbContext>? dbFactory = null,
+        PlatformPersistenceBridge? bridge = null,
+        IHttpClientFactory? httpClientFactory = null)
     {
         _store = store;
         _detectionService = detectionService;
@@ -68,6 +72,8 @@ public sealed class PlatformV2Controller : ControllerBase
         _ocrPool = ocrPool;
         _eventWriter = eventWriter;
         _dbFactory = dbFactory;
+        _bridge = bridge ?? new PlatformPersistenceBridge(dbFactory);
+        _httpClientFactory = httpClientFactory;
     }
 
     // ==================== PHASE 13: AUTH, RBAC & AUDIT ====================
@@ -158,11 +164,12 @@ public sealed class PlatformV2Controller : ControllerBase
     // ==================== PHASE 7: STAR VISION ====================
 
     [HttpGet("vision/cameras")]
-    public IActionResult GetCameras()
+    public async Task<IActionResult> GetCameras(CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
-        return Ok(new { items = _store.Cameras.Values.OrderBy(c => c.CreatedAtUtc) });
+        var dbItems = await _bridge.GetCamerasAsync(ct);
+        return Ok(new { source = dbItems != null ? "sql" : "memory", items = dbItems ?? _store.Cameras.Values.OrderBy(c => c.CreatedAtUtc).ToList() });
     }
 
     [HttpPost("vision/cameras")]
@@ -175,6 +182,7 @@ public sealed class PlatformV2Controller : ControllerBase
 
         var record = new CameraRecord(Guid.NewGuid(), req.Name.Trim(), req.SourceType ?? "Webcam", req.RecordingEnabled, DateTime.UtcNow);
         _store.Cameras[record.Id] = record;
+        await _bridge.SaveCameraAsync(record, ct);
         await WriteAuditAsync("vision.camera.created", "CameraSource", record.Id.ToString(), "Success", TryGetPrincipal()?.Email, ct);
         return Created($"/api/v2/vision/cameras/{record.Id}", record);
     }
@@ -184,11 +192,15 @@ public sealed class PlatformV2Controller : ControllerBase
     {
         var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
-        if (!_store.Cameras.TryGetValue(id, out var existing))
+        var foundInMem = _store.Cameras.TryGetValue(id, out var existing);
+        var updatedDb = await _bridge.SetCameraRecordingAsync(id, req.Enabled, ct);
+        if (!foundInMem && !updatedDb)
             return NotFound(new { error = "Camera not found." });
 
-        var updated = existing with { RecordingEnabled = req.Enabled };
-        _store.Cameras[id] = updated;
+        CameraRecord updated = foundInMem
+            ? existing! with { RecordingEnabled = req.Enabled }
+            : new CameraRecord(id, "Persisted Camera", "Webcam", req.Enabled, DateTime.UtcNow);
+        if (foundInMem) _store.Cameras[id] = updated;
         await WriteAuditAsync("vision.camera.recording_toggled", "CameraSource", id.ToString(), req.Enabled ? "Enabled" : "Disabled", TryGetPrincipal()?.Email, ct);
         return Ok(updated);
     }
@@ -245,7 +257,9 @@ public sealed class PlatformV2Controller : ControllerBase
         imgSw.Stop();
         var counts = domainEntities.GroupBy(e => e.Label).ToDictionary(g => g.Key, g => g.Count());
         _store.RecordDetections(domainEntities.Select(e => e.Label));
-        _store.RecordVisionSession(new VisionSessionSummaryRecord(sessionId, "Image", 1, counts, Math.Round(imgSw.Elapsed.TotalMilliseconds, 2), started, DateTime.UtcNow));
+        var sessionSummary = new VisionSessionSummaryRecord(sessionId, "Image", 1, counts, Math.Round(imgSw.Elapsed.TotalMilliseconds, 2), started, DateTime.UtcNow);
+        _store.RecordVisionSession(sessionSummary);
+        await _bridge.SaveVisionSessionAsync(sessionSummary, ct);
 
         var alerts = EvaluateAndRecordZones(domainEntities);
         return Ok(new
@@ -334,6 +348,7 @@ public sealed class PlatformV2Controller : ControllerBase
             var avgMs = timings.Count > 0 ? Math.Round(timings.Average(), 2) : 0;
             var summary = new VisionSessionSummaryRecord(sessionId, "Video", processed, labelCounts, avgMs, started, DateTime.UtcNow);
             _store.RecordVisionSession(summary);
+            await _bridge.SaveVisionSessionAsync(summary, ct);
             await WriteAuditAsync("vision.video.analyzed", "VisionSession", sessionId, $"Frames={processed}", TryGetPrincipal()?.Email, ct);
 
             return Ok(new
@@ -443,10 +458,14 @@ public sealed class PlatformV2Controller : ControllerBase
     }
 
     [HttpGet("documents/jobs")]
-    public IActionResult ListDocumentJobs([FromQuery] string? q = null)
+    public async Task<IActionResult> ListDocumentJobs([FromQuery] string? q = null, CancellationToken ct = default)
     {
         var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
+        var dbItems = await _bridge.GetDocumentJobsAsync(q, ct);
+        if (dbItems != null)
+            return Ok(new { source = "sql", items = dbItems });
+
         var items = _store.DocumentJobs.Values.AsEnumerable();
         if (!string.IsNullOrWhiteSpace(q))
         {
@@ -455,11 +474,11 @@ public sealed class PlatformV2Controller : ControllerBase
                 j.ExtractedText.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                 j.DocumentClass.Contains(q, StringComparison.OrdinalIgnoreCase));
         }
-        return Ok(new { items = items.OrderByDescending(j => j.CreatedAtUtc).Take(100) });
+        return Ok(new { source = "memory", items = items.OrderByDescending(j => j.CreatedAtUtc).Take(100) });
     }
 
     [HttpPut("documents/jobs/{id:guid}")]
-    public IActionResult UpdateDocumentText(Guid id, [FromBody] UpdateDocumentTextRequest req)
+    public async Task<IActionResult> UpdateDocumentText(Guid id, [FromBody] UpdateDocumentTextRequest req, CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
@@ -475,6 +494,7 @@ public sealed class PlatformV2Controller : ControllerBase
             Fields = classification.ExtractedFields.ToDictionary(kv => kv.Key, kv => kv.Value)
         };
         _store.DocumentJobs[id] = updated;
+        await _bridge.UpdateDocumentTextAsync(updated, ct);
         return Ok(updated);
     }
 
@@ -625,11 +645,12 @@ public sealed class PlatformV2Controller : ControllerBase
     // ==================== PHASE 10: STAR SAFETY MONITOR ====================
 
     [HttpGet("safety/zones")]
-    public IActionResult GetSafetyZones()
+    public async Task<IActionResult> GetSafetyZones(CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
-        return Ok(new { items = _store.Zones.Values.OrderBy(z => z.Name), advisory = true });
+        var dbItems = await _bridge.GetZonesAsync(ct);
+        return Ok(new { source = dbItems != null ? "sql" : "memory", items = dbItems ?? _store.Zones.Values.OrderBy(z => z.Name).ToList(), advisory = true });
     }
 
     [HttpPost("safety/zones")]
@@ -642,12 +663,13 @@ public sealed class PlatformV2Controller : ControllerBase
 
         var zone = new SafetyZoneRecord(Guid.NewGuid(), req.CameraId, req.Name.Trim(), req.ZoneType ?? "Restricted", req.Polygon, true);
         _store.Zones[zone.Id] = zone;
+        await _bridge.SaveZoneAsync(zone, ct);
         await WriteAuditAsync("safety.zone.created", "DetectionZone", zone.Id.ToString(), zone.Name, TryGetPrincipal()?.Email, ct);
         return Created($"/api/v2/safety/zones/{zone.Id}", new { zone, advisory = true });
     }
 
     [HttpPatch("safety/zones/{id:guid}/toggle")]
-    public IActionResult ToggleSafetyZone(Guid id, [FromBody] RecordingToggleRequest req)
+    public async Task<IActionResult> ToggleSafetyZone(Guid id, [FromBody] RecordingToggleRequest req, CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
@@ -655,6 +677,7 @@ public sealed class PlatformV2Controller : ControllerBase
             return NotFound(new { error = "Safety zone not found." });
         var updated = existing with { IsEnabled = req.Enabled };
         _store.Zones[id] = updated;
+        await _bridge.ToggleZoneAsync(id, req.Enabled, ct);
         return Ok(new { zone = updated, advisory = true });
     }
 
@@ -665,6 +688,7 @@ public sealed class PlatformV2Controller : ControllerBase
         if (guard != null) return guard;
         if (!_store.Zones.TryRemove(id, out _))
             return NotFound(new { error = "Safety zone not found." });
+        await _bridge.DeleteZoneAsync(id, ct);
         await WriteAuditAsync("safety.zone.deleted", "DetectionZone", id.ToString(), "Deleted", TryGetPrincipal()?.Email, ct);
         return NoContent();
     }
@@ -737,7 +761,7 @@ public sealed class PlatformV2Controller : ControllerBase
     }
 
     [HttpPost("lab/models")]
-    public IActionResult RegisterModel([FromBody] RegisterModelRequest req)
+    public async Task<IActionResult> RegisterModel([FromBody] RegisterModelRequest req, CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
@@ -755,7 +779,51 @@ public sealed class PlatformV2Controller : ControllerBase
             safeFileName,
             IsCustom: true);
         _store.CustomModels[rec.ModelKey] = rec;
+        await _bridge.SaveCustomModelAsync(rec, ct);
         return Created($"/api/v2/lab/models", rec);
+    }
+
+    [HttpPost("lab/python-detect")]
+    public async Task<IActionResult> DelegatePythonDetect(IFormFile file, [FromQuery] double confidence = 0.40, CancellationToken ct = default)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleResearcher, AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        if (!_config.GetValue<bool>("PythonAi:Enabled"))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Python AI sidecar is disabled (set PythonAi:Enabled=true)." });
+        if (file == null || file.Length == 0)
+            return BadRequest(new { error = "Image file is required." });
+
+        using var ms = new MemoryStream();
+        await file.CopyToAsync(ms, ct);
+        var bytes = ms.ToArray();
+        if (!HasValidImageSignature(bytes))
+            return BadRequest(new { error = "Unsupported or invalid image magic bytes." });
+
+        var baseUrl = (_config["PythonAi:BaseUrl"] ?? "http://127.0.0.1:8000").TrimEnd('/');
+        var internalToken = _config["PythonAi:InternalToken"] ?? Environment.GetEnvironmentVariable("STAR_AI_INTERNAL_TOKEN") ?? string.Empty;
+        var client = _httpClientFactory?.CreateClient("PythonAi") ?? new HttpClient();
+        using var reqMsg = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1/vision/detect")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                image_base64 = Convert.ToBase64String(bytes),
+                confidence_threshold = Math.Clamp(confidence, 0.05, 0.95),
+                requested_input_size = 640
+            }), Encoding.UTF8, "application/json")
+        };
+        if (!string.IsNullOrWhiteSpace(internalToken))
+            reqMsg.Headers.Add("X-Internal-Token", internalToken);
+
+        try
+        {
+            var resp = await client.SendAsync(reqMsg, ct);
+            var body = await resp.Content.ReadAsStringAsync(ct);
+            return StatusCode((int)resp.StatusCode, JsonDocument.Parse(body).RootElement);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "Failed to reach Python AI sidecar.", detail = ex.Message });
+        }
     }
 
     [HttpGet("lab/providers")]
@@ -766,7 +834,7 @@ public sealed class PlatformV2Controller : ControllerBase
     });
 
     [HttpPost("lab/benchmarks")]
-    public IActionResult RunYoloBenchmark([FromBody] RunBenchmarkRequest req)
+    public async Task<IActionResult> RunYoloBenchmark([FromBody] RunBenchmarkRequest req, CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin, AuthTokenService.RoleOperator);
         if (guard != null) return guard;
@@ -791,6 +859,7 @@ public sealed class PlatformV2Controller : ControllerBase
             runs, Math.Round(avg, 2), Math.Round(Pct(times, 0.50), 2), Math.Round(Pct(times, 0.95), 2),
             Math.Round(Pct(times, 0.99), 2), avg > 0 ? Math.Round(1000.0 / avg, 2) : 0, DateTime.UtcNow);
         _store.PushBenchmark(record);
+        await _bridge.SaveBenchmarkAsync(record, ct);
         return Ok(record);
     }
 
@@ -825,11 +894,12 @@ public sealed class PlatformV2Controller : ControllerBase
     }
 
     [HttpGet("lab/benchmarks")]
-    public IActionResult ListBenchmarks()
+    public async Task<IActionResult> ListBenchmarks(CancellationToken ct)
     {
         var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
-        return Ok(new { items = _store.Benchmarks.Reverse().Take(50) });
+        var dbItems = await _bridge.GetBenchmarksAsync(ct);
+        return Ok(new { source = dbItems != null ? "sql" : "memory", items = dbItems ?? _store.Benchmarks.Reverse().Take(50).ToList() });
     }
 
     [HttpGet("lab/benchmarks/export")]
@@ -956,6 +1026,7 @@ public sealed class PlatformV2Controller : ControllerBase
                 CreatedAtUtc: DateTime.UtcNow,
                 ProcessingMs: Math.Round(sw.Elapsed.TotalMilliseconds, 2));
             _store.DocumentJobs[job.Id] = job;
+            await _bridge.SaveDocumentJobAsync(job, file.ContentType ?? "image/png", originalBytes.Length, stored.StorageKey, stored.Sha256Hex, preset, ct);
             return (job, stored.StorageKey, stored.Sha256Hex, null);
         }
         finally

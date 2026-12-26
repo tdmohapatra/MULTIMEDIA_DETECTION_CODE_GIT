@@ -17,6 +17,7 @@ $endpoint = "$($ApiUrl.TrimEnd('/'))/api/Detection/process-frame"
 $endTime = (Get-Date).AddMinutes($DurationMinutes)
 $latencies = New-Object System.Collections.Generic.List[double]
 $rssSamples = New-Object System.Collections.Generic.List[double]
+$errorDetails = New-Object System.Collections.Generic.List[string]
 $errors = 0
 $frame = 0
 
@@ -48,6 +49,10 @@ while ((Get-Date) -lt $endTime) {
     } catch {
         $sw.Stop()
         $errors++
+        $status = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode } else { 0 }
+        if ($errorDetails.Count -lt 25) {
+            $errorDetails.Add("frame=$frame status=$status msg=$($_.Exception.Message)")
+        }
     }
 
     if ($frame % 20 -eq 0) {
@@ -87,6 +92,7 @@ $report = [ordered]@{
     rssStartMb = [Math]::Round($rssStart, 2)
     rssEndMb = [Math]::Round($rssEnd, 2)
     rssDeltaMb = [Math]::Round(($rssEnd - $rssStart), 2)
+    errorDetails = $errorDetails
     timestampUtc = (Get-Date).ToUniversalTime().ToString("o")
 }
 

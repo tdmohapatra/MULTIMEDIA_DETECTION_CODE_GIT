@@ -57,3 +57,12 @@ Store small, clean, royalty-free/synthetic fixtures under `tests/fixtures/`:
 - Unit tests must finish in `< 15 s` locally and never hit external networks or physical cameras.
 - Integration tests needing large ONNX models use trait `[Trait("Category", "Models")]` so CI can run them whenever models are cached/present without silently skipping required assertions.
 - Never silently swallow or ignore failed tests in CI.
+
+
+---
+
+## Implemented Test Suites (Verified `2026-12-27`)
+
+- **`.NET 10` xUnit + Isolated SQL Server 2022 (`tests/STAR.Tests`):** Covers Phase 1 fixes, Phase 2 ONNX/geometry/tracker/queue/storage, Phase 3 SQL Server migrations/writer/retention/seeder/benchmarks, Phase 4 Redis circuit-breaker fallback, Phases 7–13 OCR pool/preprocessor/extractor/safety/gesture/auth/RBAC, and Phase 16 `PlatformPersistenceBridge` round-trips + `RequireAuth` legacy route gating (`45` tests).
+- **Python AI (`python-ai/tests/test_api.py`):** `ruff` lint + `pytest` (`3` tests verifying `/health`, `/ready`, `X-Internal-Token`, real `yolov8n.onnx` detection + static `640` override, benchmark, and honest `501` on `export-onnx`).
+- **Playwright E2E (`tests/e2e/star-ui.spec.mjs`):** Verifies all 8 unified modules + legacy routes + SPA/theme persistence with fake media stream flags (`12/12` routes verified with `0` console/page errors against `http://localhost:5080`).

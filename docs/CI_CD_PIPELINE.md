@@ -62,3 +62,15 @@ flowchart LR
 - Concurrency group cancels superseded PR runs (`cancel-in-progress: true`).
 - Retire `ci-quality-gates.yml` **only after** `star-v2-ci.yml` runs green on `master` and PRs.
 - **Note on `$pid` bug in existing CI:** Line 66 of `ci-quality-gates.yml` assigns `$pid = Get-Content "api.pid"` — `$PID` is a read-only automatic PowerShell variable! Fix in the v2 workflow by naming it `$apiProcessId`.
+
+
+---
+
+## Current Additive Pipeline (`star-v2-ci.yml`, `2026-12-27`)
+
+Legacy `.github/workflows/ci-quality-gates.yml` remains untouched. `.github/workflows/star-v2-ci.yml` includes:
+1. **`dotnet-build-test-smoke` (`windows-latest`):** `.NET 10` restore/build, idempotent EF Core 10 migration SQL script, isolated SQL Server LocalDB integration tests, failing NuGet vulnerability scan, API v1+v2 smoke checks, artifact upload.
+2. **`python-ai-ci` (`ubuntu-latest`):** Python `3.11`, `ruff check`, `pytest -v`, advisory `pip-audit`.
+3. **`redis-service-check` (`ubuntu-latest`):** Live `redis:7.4-alpine` service container `PING`/`PONG` verification.
+4. **`playwright-e2e` (`windows-latest`):** Starts API (`5078`) + UI (`5080`), runs `tests/e2e/star-ui.spec.mjs` in Chromium.
+5. **`secret-scan` (`ubuntu-latest`):** `gitleaks/gitleaks-action@v2`.
