@@ -1144,14 +1144,16 @@ namespace STAR_MUTIMEDIA.Services
                         Cv2.EqualizeHist(grayFrame, grayFrame);
                     }
 
+                    var gestureOnly = string.Equals(processingMode, "gesture", StringComparison.OrdinalIgnoreCase);
+
                     // Camera movement analysis
-                    if (IsMonitoringEnabled(config, "CameraMovementAnalysis"))
+                    if (!gestureOnly && IsMonitoringEnabled(config, "CameraMovementAnalysis"))
                     {
                         AnalyzeCameraMovement(frame, grayFrame, session, stats, notifications);
                     }
 
                     // Face detection
-                    if (IsMonitoringEnabled(config, "FaceDetection"))
+                    if (!gestureOnly && IsMonitoringEnabled(config, "FaceDetection"))
                     {
                         var faceStart = Stopwatch.StartNew();
                         SafeFaceDetection(processedFrame, grayFrame, session, stats, notifications, logs, detectionData);
@@ -1160,7 +1162,7 @@ namespace STAR_MUTIMEDIA.Services
                     }
 
                     // Hand detection
-                    if (IsMonitoringEnabled(config, "HandDetection") && runHeavy)
+                    if ((gestureOnly || IsMonitoringEnabled(config, "HandDetection")) && runHeavy)
                     {
                         var handStart = Stopwatch.StartNew();
                         SafeHandDetection(processedFrame, session, stats, notifications, logs, detectionData, clientHands);
@@ -1169,13 +1171,13 @@ namespace STAR_MUTIMEDIA.Services
                     }
 
                     // Movement detection
-                    if (IsMonitoringEnabled(config, "MovementDetection") && session.PreviousFrame != null)
+                    if (!gestureOnly && IsMonitoringEnabled(config, "MovementDetection") && session.PreviousFrame != null)
                     {
                         SafeMovementDetection(frame, processedFrame, session, stats, notifications, logs, detectionData);
                     }
 
                     // Text detection every 15 frames (for performance)
-                    if (IsMonitoringEnabled(config, "TextDetection") && runHeavy && stats.TotalFramesProcessed % 15 == 0)
+                    if (!gestureOnly && IsMonitoringEnabled(config, "TextDetection") && runHeavy && stats.TotalFramesProcessed % 15 == 0)
                     {
                         var ocrStart = Stopwatch.StartNew();
                         SafeTextDetection(processedFrame, stats, notifications, logs, session, detectionData);
