@@ -27,6 +27,7 @@ async function start() {
             sessionId,
             frameNumber: Date.now(),
             processingMode: 'standard',
+            enableHandDetection: true,
             imageData: c.toDataURL('image/jpeg', 0.7),
             returnAnnotatedImage: false
           })
