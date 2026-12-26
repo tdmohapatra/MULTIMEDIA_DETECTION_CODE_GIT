@@ -80,6 +80,12 @@ async function pollOnce() {
   } catch { }
 }
 
+chrome.runtime.onInstalled.addListener(() => {
+  if (chrome.sidePanel?.setPanelBehavior) {
+    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  }
+});
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'STAR_GESTURE_TOGGLE') {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
