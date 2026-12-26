@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 const moduleRoutes = [
-  { path: '/Dashboard', heading: 'STAR MULTIMEDIA v2.0 Workspace' },
+  { path: '/Dashboard', heading: 'STAR COMMAND CENTER 3.0' },
   { path: '/STARVision', heading: 'STAR Vision' },
   { path: '/DocumentAI', heading: 'STAR Document AI' },
   { path: '/GestureControl', heading: 'STAR Gesture Control' },
@@ -22,16 +22,27 @@ test('all 8 unified platform modules render with zero uncaught errors', async ({
   expect(errors).toEqual([]);
 });
 
-test('dark and light theme toggle persists across SPA navigation', async ({ page }) => {
+test('all 5 themes apply and persist across SPA navigation', async ({ page }) => {
   await page.goto('/Dashboard');
-  await page.selectOption('#uiThemeSelect', 'theme-light');
-  await expect(page.locator('body')).toHaveClass(/theme-light/);
+  for (const theme of ['theme-light', 'theme-cyberpunk', 'theme-neon', 'theme-minimal', 'theme-dark']) {
+    await page.selectOption('#uiThemeSelect', theme);
+    await expect(page.locator('body')).toHaveClass(new RegExp(theme));
+  }
 
-  await page.click('a[href="/SafetyMonitor"]');
+  await page.selectOption('#uiThemeSelect', 'theme-light');
+  await page.click('.star-sidebar a[href="/SafetyMonitor"]');
   await expect(page.locator('h1')).toContainText('STAR Safety Monitor');
   await expect(page.locator('body')).toHaveClass(/theme-light/);
-
   await expect(page.locator('.star-advisory-banner')).toContainText('Advisory disclaimer');
+});
+
+test('responsive viewports 320px to 1920px have no horizontal overflow', async ({ page }) => {
+  for (const width of [320, 375, 390, 768, 1024, 1366, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/Dashboard');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overflow).toBe(false);
+  }
 });
 
 test('legacy detection routes remain reachable', async ({ page }) => {

@@ -4,55 +4,74 @@
 
 <div class="star-page-header">
     <div>
-        <h1>STAR MULTIMEDIA v2.0 Workspace</h1>
-        <p class="text-muted small mb-0">Hybrid AI Platform · ASP.NET Core (.NET 10) · ONNX Runtime · SQL Server · Redis · FastAPI Python AI</p>
+        <h1>STAR COMMAND CENTER 3.0</h1>
+        <p class="text-muted small mb-0">Real-Time Hybrid AI Operations · .NET 10 · ONNX Runtime · SQL Server · Redis · FastAPI</p>
     </div>
-    <button id="dashRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh Status</button>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <span id="dashRealtimeBadge" class="star-status-pill">SignalR: …</span>
+        <span id="dashUpdatedAt" class="small text-muted">Updated: —</span>
+        <button id="dashRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh</button>
+    </div>
 </div>
 
-<div id="dashKpis" class="star-kpi-grid mb-4">
-    <div class="star-kpi"><div class="star-kpi-label">Active Vision Sessions</div><div class="star-kpi-value" id="kpiSessions">—</div></div>
-    <div class="star-kpi"><div class="star-kpi-label">Cameras</div><div class="star-kpi-value" id="kpiCameras">—</div></div>
+<div id="dashKpis" class="star-kpi-grid mb-3">
+    <div class="star-kpi"><div class="star-kpi-label">Active Sessions</div><div class="star-kpi-value" id="kpiSessions">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Online Cameras</div><div class="star-kpi-value" id="kpiCameras">—</div></div>
     <div class="star-kpi"><div class="star-kpi-label">Document Jobs</div><div class="star-kpi-value" id="kpiDocs">—</div></div>
     <div class="star-kpi"><div class="star-kpi-label">Safety Zones</div><div class="star-kpi-value" id="kpiZones">—</div></div>
-    <div class="star-kpi"><div class="star-kpi-label">Unack. Advisory Alerts</div><div class="star-kpi-value" id="kpiAlerts">—</div></div>
+    <div class="star-kpi"><div class="star-kpi-label">Unack. Alerts</div><div class="star-kpi-value" id="kpiAlerts">—</div></div>
     <div class="star-kpi"><div class="star-kpi-label">Benchmarks Run</div><div class="star-kpi-value" id="kpiBench">—</div></div>
     <div class="star-kpi"><div class="star-kpi-label">Working Set (MB)</div><div class="star-kpi-value" id="kpiMem">—</div></div>
     <div class="star-kpi"><div class="star-kpi-label">Cache Hit Rate</div><div class="star-kpi-value" id="kpiCache">—</div></div>
 </div>
 
-<div class="row g-3 mb-4">
-    <div class="col-lg-12">
-        <div class="star-panel">
-            <h2 class="h6 mb-3">Subsystem Readiness</h2>
+<div class="row g-3 mb-3">
+    <div class="col-lg-7">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Subsystem Health</h2>
             <div id="dashServices" class="row g-2 small"></div>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="star-panel h-100">
+            <h2 class="h6 mb-3">Recent System Warnings</h2>
+            <div id="dashWarnings" class="small"></div>
         </div>
     </div>
 </div>
 
-<h2 class="h6 mb-3">Platform Modules</h2>
+<h2 class="h6 mb-2">Quick Launch</h2>
 <div class="star-module-grid">
-    <a class="star-module-card" href="/STARVision"><h3 class="h6 text-info mb-1">STAR Vision</h3><p class="small text-muted mb-0">Live webcam detection, image &amp; video analysis, tracking, and session export.</p></a>
-    <a class="star-module-card" href="/DocumentAI"><h3 class="h6 text-info mb-1">Document AI</h3><p class="small text-muted mb-0">Pooled Tesseract OCR, OpenCV preprocessing, batch OCR, compare, PDF/DOCX/CSV/JSON export.</p></a>
-    <a class="star-module-card" href="/GestureControl"><h3 class="h6 text-info mb-1">Gesture Control</h3><p class="small text-muted mb-0">21-point hand heuristics, debounced commands, calibration, and touchless navigation.</p></a>
-    <a class="star-module-card" href="/SafetyMonitor"><h3 class="h6 text-warning mb-1">Safety Monitor</h3><p class="small text-muted mb-0">Advisory polygon zone rules, intrusion event history, and alert acknowledgement.</p></a>
-    <a class="star-module-card" href="/AIResearchLab"><h3 class="h6 text-info mb-1">AI Research Lab</h3><p class="small text-muted mb-0">Model registry, provider selection, latency benchmarks, fixture eval, CSV/JSON export.</p></a>
-    <a class="star-module-card" href="/Analytics"><h3 class="h6 text-info mb-1">Analytics</h3><p class="small text-muted mb-0">Real application KPIs, detection distribution, OCR throughput, memory &amp; error trends.</p></a>
-    <a class="star-module-card" href="/Settings"><h3 class="h6 text-info mb-1">Settings</h3><p class="small text-muted mb-0">API endpoint override, dark/light theme, JWT sign-in, and diagnostics.</p></a>
+    <a class="star-module-card" href="/STARVision"><h3 class="h6 text-info mb-1">STAR Vision</h3><p class="small text-muted mb-0">Image &amp; video analysis, camera registry, live overlays, session export.</p></a>
+    <a class="star-module-card" href="/DocumentAI"><h3 class="h6 text-info mb-1">Document AI</h3><p class="small text-muted mb-0">Drag-and-drop &amp; batch OCR, inline editor, compare, DOCX/PDF/CSV/JSON.</p></a>
+    <a class="star-module-card" href="/GestureControl"><h3 class="h6 text-info mb-1">Gesture Control</h3><p class="small text-muted mb-0">21-point hand heuristics, debounce calibration, custom commands.</p></a>
+    <a class="star-module-card" href="/SafetyMonitor"><h3 class="h6 text-warning mb-1">Safety Monitor</h3><p class="small text-muted mb-0">Touch-friendly polygon zones, advisory alerts, acknowledgement.</p></a>
+    <a class="star-module-card" href="/AIResearchLab"><h3 class="h6 text-info mb-1">AI Research Lab</h3><p class="small text-muted mb-0">Model registry, provider comparison, live benchmarks, CSV/JSON export.</p></a>
+    <a class="star-module-card" href="/Analytics"><h3 class="h6 text-info mb-1">Analytics</h3><p class="small text-muted mb-0">Interactive ECharts detection distribution, memory trend &amp; logs.</p></a>
+    <a class="star-module-card" href="/Settings"><h3 class="h6 text-info mb-1">Settings</h3><p class="small text-muted mb-0">5 themes, API URL, JWT auth, and runtime diagnostics.</p></a>
 </div>
 
 @section Scripts {
 <script>
 (() => {
     const svcBox = document.getElementById('dashServices');
+    const warnBox = document.getElementById('dashWarnings');
+    const rtBadge = document.getElementById('dashRealtimeBadge');
+    const updatedAt = document.getElementById('dashUpdatedAt');
+    let timer = null;
+    const unsubRt = window.StarRealtime ? StarRealtime.onStateChange((st) => {
+        if (rtBadge) rtBadge.textContent = `SignalR: ${st}`;
+    }) : () => {};
 
     async function load() {
-        svcBox.innerHTML = StarClient.loadingHtml('Querying platform services…');
+        svcBox.innerHTML = StarClient.skeletonHtml(3);
+        warnBox.innerHTML = StarClient.skeletonHtml(3);
         try {
-            const [summary, persist, cache, py] = await Promise.all([
+            const [summary, persist, cache, trends, py] = await Promise.all([
                 StarClient.get('/api/v2/analytics/summary'),
                 StarClient.get('/api/system/persistence'),
                 StarClient.get('/api/system/cache'),
+                StarClient.get('/api/v2/analytics/trends').catch(() => ({ recentErrors: [] })),
                 StarClient.get('/api/system/python-ai').catch(() => ({ enabled: false, status: 'Unavailable' }))
             ]);
 
@@ -66,27 +85,39 @@
             const c = cache.metrics || summary.cache;
             const totalLookups = (c?.hits || 0) + (c?.misses || 0);
             document.getElementById('kpiCache').textContent = totalLookups > 0 ? `${Math.round((c.hits / totalLookups) * 100)}%` : '0%';
+            updatedAt.textContent = `Updated: ${new Date().toLocaleTimeString()}`;
 
             const cards = [
-                ['SQL Server Persistence', persist.databaseEnabled ? (persist.databaseConnected ? 'Connected' : 'Unreachable') : 'Disabled (standalone)', persist.databaseConnected],
-                ['Distributed Cache', c?.provider || 'Memory', true],
-                ['Python AI Sidecar', py.enabled ? (py.reachable ? 'Ready' : (py.status || 'Unreachable')) : 'Disabled (optional)', py.reachable],
+                ['SQL Server', persist.databaseEnabled ? (persist.databaseConnected ? 'Connected' : 'Unreachable') : 'Standalone', persist.databaseConnected],
+                ['Cache Provider', c?.provider || 'Memory', true],
+                ['Python AI Sidecar', py.enabled ? (py.reachable ? 'Ready' : (py.status || 'Unreachable')) : 'Disabled', py.reachable],
                 ['OCR Engine Pool', `${summary.ocrEnginesCreated ?? 0} created / ${summary.ocrEnginesRented ?? 0} leased`, true]
             ];
             svcBox.innerHTML = cards.map(([title, status, ok]) => `
-                <div class="col-md-3 col-sm-6">
+                <div class="col-sm-6">
                     <div class="p-2 rounded border" style="border-color:var(--border)!important;background:var(--bg-soft);">
                         <div class="text-muted">${StarClient.esc(title)}</div>
                         <div class="fw-semibold ${ok ? 'text-success' : 'text-warning'}">${StarClient.esc(status)}</div>
                     </div>
                 </div>`).join('');
+
+            const errs = trends.recentErrors || [];
+            warnBox.innerHTML = errs.length
+                ? errs.slice(0, 5).map(e => `<div class="py-1 border-bottom" style="border-color:var(--border)!important;"><span class="badge ${e.level === 'Error' ? 'bg-danger' : 'bg-warning text-dark'} me-1">${StarClient.esc(e.level)}</span>${StarClient.esc(e.message)}</div>`).join('')
+                : StarClient.emptyHtml('No recent warnings or errors.');
         } catch (err) {
             svcBox.innerHTML = StarClient.errorHtml(err);
+            warnBox.innerHTML = StarClient.errorHtml(err);
         }
     }
 
     document.getElementById('dashRefreshBtn').addEventListener('click', load);
     load();
+    timer = setInterval(load, 15000);
+    window.__spaTeardown = () => {
+        if (timer) clearInterval(timer);
+        unsubRt();
+    };
 })();
 </script>
 }

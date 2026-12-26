@@ -1,8 +1,10 @@
-// STAR MULTIMEDIA v2.0 shared frontend helper library
+// STAR COMMAND CENTER 3.0 - Shared API, Theme, Auth, and Notification Client
 window.StarClient = (() => {
     const TOKEN_KEY = 'star-auth-token';
     const API_KEY = 'star-api-base-override';
     const THEME_KEY = 'unified-theme';
+    const ALLOWED_THEMES = ['theme-dark', 'theme-light', 'theme-cyberpunk', 'theme-neon', 'theme-minimal'];
+    const notifications = [];
 
     function getApiBase() {
         const override = localStorage.getItem(API_KEY);
@@ -41,6 +43,11 @@ window.StarClient = (() => {
     async function request(path, options = {}) {
         const url = path.startsWith('http') ? path : `${getApiBase()}${path}`;
         const controller = new AbortController();
+        const externalSignal = options.signal;
+        if (externalSignal) {
+            if (externalSignal.aborted) controller.abort();
+            else externalSignal.addEventListener('abort', () => controller.abort(), { once: true });
+        }
         const timer = setTimeout(() => controller.abort(), options.timeoutMs || 25000);
         try {
             const resp = await fetch(url, {
@@ -89,12 +96,34 @@ window.StarClient = (() => {
         return `<div class="star-state"><div class="spinner-border spinner-border-sm text-info me-2" role="status"></div><span>${esc(label)}</span></div>`;
     }
 
+    function skeletonHtml(lines = 3) {
+        return Array.from({ length: lines }, () => '<div class="star-skeleton mb-2"></div>').join('');
+    }
+
     function emptyHtml(label = 'No records yet.') {
         return `<div class="star-state star-empty">${esc(label)}</div>`;
     }
 
     function errorHtml(err) {
         return `<div class="alert alert-danger py-2 px-3 small mb-0">${esc(err?.message || err || 'Request failed.')}</div>`;
+    }
+
+    function pushNotification(title, detail, level = 'info') {
+        notifications.unshift({ title, detail, level, at: new Date().toLocaleTimeString() });
+        if (notifications.length > 25) notifications.pop();
+        const badge = document.getElementById('starNotifCount');
+        const list = document.getElementById('starNotifList');
+        if (badge) {
+            badge.textContent = String(notifications.length);
+            badge.hidden = notifications.length === 0;
+        }
+        if (list) {
+            list.innerHTML = notifications.map(n => `
+                <div class="p-2 border-bottom small" style="border-color:var(--border)!important;">
+                    <div class="d-flex justify-content-between"><strong>${esc(n.title)}</strong><span class="text-muted">${esc(n.at)}</span></div>
+                    <div class="text-muted">${esc(n.detail)}</div>
+                </div>`).join('') || '<div class="p-3 small text-muted">No notifications.</div>';
+        }
     }
 
     async function refreshShellStatus() {
@@ -112,30 +141,41 @@ window.StarClient = (() => {
 
     function highlightActiveNav() {
         const p = window.location.pathname.toLowerCase();
-        document.querySelectorAll('#mainNav .nav-link[data-nav-match]').forEach(a => {
+        document.querySelectorAll('[data-nav-match]').forEach(a => {
             const match = (a.dataset.navMatch || '').toLowerCase();
             const isActive = match && (p === match || p.startsWith(match + '/'));
             a.classList.toggle('active', isActive);
             if (isActive) a.setAttribute('aria-current', 'page');
             else a.removeAttribute('aria-current');
         });
+        const crumb = document.getElementById('starBreadcrumbCurrent');
+        if (crumb) crumb.textContent = document.title.replace(' - STAR COMMAND CENTER 3.0', '') || 'Workspace';
+    }
+
+    function resolveInitialTheme() {
+        const saved = localStorage.getItem(THEME_KEY);
+        if (saved && ALLOWED_THEMES.includes(saved)) return saved;
+        return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+            ? 'theme-light'
+            : 'theme-dark';
     }
 
     function applyTheme(theme) {
-        const allowed = ['theme-dark', 'theme-light', 'theme-cyberpunk', 'theme-neon', 'theme-minimal'];
-        const chosen = allowed.includes(theme) ? theme : 'theme-dark';
-        document.body.classList.remove(...allowed);
+        const chosen = ALLOWED_THEMES.includes(theme) ? theme : 'theme-dark';
+        document.body.classList.remove(...ALLOWED_THEMES);
         document.body.classList.add(chosen);
         localStorage.setItem(THEME_KEY, chosen);
         const sel = document.getElementById('uiThemeSelect');
         if (sel && sel.value !== chosen) sel.value = chosen;
+        document.dispatchEvent(new CustomEvent('star:theme-changed', { detail: { theme: chosen } }));
     }
 
     return {
         getApiBase, setApiBase, getToken, setToken, esc,
         get, post, put, patch, del, upload,
-        loadingHtml, emptyHtml, errorHtml,
-        refreshShellStatus, highlightActiveNav, applyTheme,
-        THEME_KEY
+        loadingHtml, skeletonHtml, emptyHtml, errorHtml,
+        pushNotification, refreshShellStatus, highlightActiveNav,
+        resolveInitialTheme, applyTheme,
+        THEME_KEY, ALLOWED_THEMES
     };
 })();

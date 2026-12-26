@@ -5,7 +5,7 @@
 <div class="star-page-header">
     <div>
         <h1>STAR Analytics</h1>
-        <p class="text-muted small mb-0">Live measured platform metrics, detection distribution, OCR throughput, memory trends, and recent warnings/errors.</p>
+        <p class="text-muted small mb-0">Live measured platform metrics, interactive charts, detection distribution, memory trends, and recent warnings/errors.</p>
     </div>
     <button id="anaRefreshBtn" type="button" class="btn btn-outline-info btn-sm">Refresh</button>
 </div>
@@ -21,13 +21,14 @@
     <div class="col-lg-6">
         <div class="star-panel h-100">
             <h2 class="h6 mb-3">Top Detected Labels</h2>
-            <div id="anaLabels"></div>
+            <div id="anaLabelsChart" style="width:100%;height:220px;"></div>
+            <div id="anaLabelsFallback"></div>
         </div>
     </div>
     <div class="col-lg-6">
         <div class="star-panel h-100">
             <h2 class="h6 mb-3">Memory Working Set Trend (MB)</h2>
-            <canvas id="anaMemCanvas" width="540" height="170" class="w-100 rounded border" style="background:#050a14;border-color:var(--border)!important;"></canvas>
+            <div id="anaMemChart" style="width:100%;height:220px;"></div>
         </div>
     </div>
     <div class="col-12">
@@ -39,40 +40,58 @@
 </div>
 
 @section Scripts {
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.6.0/dist/echarts.min.js"></script>
 <script>
 (() => {
-    const labelsBox = document.getElementById('anaLabels');
+    const labelsFallback = document.getElementById('anaLabelsFallback');
     const errsBox = document.getElementById('anaErrors');
-    const canvas = document.getElementById('anaMemCanvas');
-    const ctx = canvas.getContext('2d');
+    const labelsEl = document.getElementById('anaLabelsChart');
+    const memEl = document.getElementById('anaMemChart');
+    let labelChart = null;
+    let memChart = null;
 
-    function drawMem(history) {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        if (!history?.length) {
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = '13px sans-serif';
-            ctx.fillText('No memory samples recorded yet.', 16, 90);
-            return;
+    function getThemeColors() {
+        const s = getComputedStyle(document.body);
+        return {
+            text: s.getPropertyValue('--text-muted').trim() || '#94a3b8',
+            accent: s.getPropertyValue('--accent').trim() || '#38bdf8',
+            border: s.getPropertyValue('--border').trim() || '#263b5e'
+        };
+    }
+
+    function renderCharts(entries, history) {
+        const c = getThemeColors();
+        if (typeof echarts !== 'undefined') {
+            if (!labelChart) labelChart = echarts.init(labelsEl);
+            if (!memChart) memChart = echarts.init(memEl);
+
+            labelChart.setOption({
+                tooltip: { trigger: 'axis' },
+                grid: { left: 40, right: 16, top: 16, bottom: 28 },
+                xAxis: { type: 'category', data: entries.map(e => e[0]), axisLabel: { color: c.text } },
+                yAxis: { type: 'value', axisLabel: { color: c.text }, splitLine: { lineStyle: { color: c.border } } },
+                series: [{ type: 'bar', data: entries.map(e => e[1]), itemStyle: { color: c.accent, borderRadius: [4, 4, 0, 0] } }]
+            });
+
+            memChart.setOption({
+                tooltip: { trigger: 'axis' },
+                grid: { left: 45, right: 16, top: 16, bottom: 28 },
+                xAxis: { type: 'category', data: history.map(h => new Date(h.timestampUtc).toLocaleTimeString()), axisLabel: { color: c.text } },
+                yAxis: { type: 'value', axisLabel: { color: c.text }, splitLine: { lineStyle: { color: c.border } } },
+                series: [{ type: 'line', smooth: true, data: history.map(h => Number(h.workingSetMb || 0).toFixed(1)), lineStyle: { color: c.accent }, areaStyle: { opacity: 0.16, color: c.accent } }]
+            });
+            labelsFallback.innerHTML = entries.length ? '' : StarClient.emptyHtml('No detections recorded yet.');
+        } else {
+            labelsEl.style.display = 'none';
+            memEl.innerHTML = StarClient.emptyHtml('Chart library unavailable offline.');
+            labelsFallback.innerHTML = entries.length
+                ? entries.map(([l, cnt]) => `<div class="small d-flex justify-content-between py-1"><span>${StarClient.esc(l)}</span><strong>${cnt}</strong></div>`).join('')
+                : StarClient.emptyHtml('No detections recorded yet.');
         }
-        const vals = history.map(x => Number(x.workingSetMb || 0));
-        const max = Math.max(100, ...vals) * 1.1;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        vals.forEach((v, i) => {
-            const x = vals.length === 1 ? canvas.width / 2 : (i / (vals.length - 1)) * (canvas.width - 20) + 10;
-            const y = canvas.height - 16 - ((v / max) * (canvas.height - 32));
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        });
-        ctx.stroke();
-        ctx.fillStyle = '#94a3b8';
-        ctx.font = '11px sans-serif';
-        ctx.fillText(`Peak ${Math.max(...vals).toFixed(1)} MB · Latest ${vals[vals.length - 1].toFixed(1)} MB`, 12, 16);
     }
 
     async function load() {
-        labelsBox.innerHTML = StarClient.loadingHtml();
-        errsBox.innerHTML = StarClient.loadingHtml();
+        errsBox.innerHTML = StarClient.skeletonHtml(3);
         try {
             const [s, t] = await Promise.all([
                 StarClient.get('/api/v2/analytics/summary'),
@@ -84,17 +103,7 @@
             document.getElementById('anaDb').textContent = s.persistedDetectionEvents ?? 'N/A';
 
             const entries = Object.entries(t.detectionLabels || {});
-            if (!entries.length) labelsBox.innerHTML = StarClient.emptyHtml('No detections recorded yet in this session.');
-            else {
-                const maxC = Math.max(...entries.map(e => e[1]));
-                labelsBox.innerHTML = entries.map(([label, count]) => `
-                    <div class="mb-2 small">
-                        <div class="d-flex justify-content-between"><span>${StarClient.esc(label)}</span><strong>${count}</strong></div>
-                        <div class="progress" style="height:6px;background:var(--bg-soft);"><div class="progress-bar bg-info" style="width:${Math.max(4, (count / maxC) * 100)}%"></div></div>
-                    </div>`).join('');
-            }
-
-            drawMem(t.memoryHistory || []);
+            renderCharts(entries, t.memoryHistory || []);
 
             if (!t.recentErrors?.length) errsBox.innerHTML = StarClient.emptyHtml('No warnings or errors in recent observability logs.');
             else {
@@ -106,13 +115,19 @@
                     </div>`).join('');
             }
         } catch (err) {
-            labelsBox.innerHTML = StarClient.errorHtml(err);
             errsBox.innerHTML = StarClient.errorHtml(err);
         }
     }
 
+    const onResize = () => { labelChart?.resize(); memChart?.resize(); };
+    window.addEventListener('resize', onResize);
     document.getElementById('anaRefreshBtn').addEventListener('click', load);
     load();
+    window.__spaTeardown = () => {
+        window.removeEventListener('resize', onResize);
+        labelChart?.dispose();
+        memChart?.dispose();
+    };
 })();
 </script>
 }
