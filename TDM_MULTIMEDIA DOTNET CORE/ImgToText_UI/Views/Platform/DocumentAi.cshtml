@@ -16,9 +16,12 @@
 <div class="row g-3">
     <div class="col-lg-5">
         <div class="star-panel mb-3">
-            <h2 class="h6 mb-3">Single or Batch Image OCR</h2>
+            <h2 class="h6 mb-3">Single, Batch, or Camera OCR</h2>
             <form id="docUploadForm" class="d-flex flex-column gap-2">
-                <input id="docFiles" type="file" accept="image/*" multiple class="form-control form-control-sm" required />
+                <div id="docDropZone" class="star-state text-center p-3" style="cursor:pointer;">
+                    Drop image(s) here or click to browse (supports mobile camera capture)
+                </div>
+                <input id="docFiles" type="file" accept="image/*" capture="environment" multiple class="form-control form-control-sm" required />
                 <button type="submit" class="btn btn-primary btn-sm align-self-start">Run OCR</button>
             </form>
             <div id="docUploadStatus" class="mt-2"></div>

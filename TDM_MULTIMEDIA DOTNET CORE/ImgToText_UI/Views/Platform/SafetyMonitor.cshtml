@@ -74,7 +74,7 @@
         }
     }
 
-    canvas.addEventListener('click', (e) => {
+    canvas.addEventListener('pointerdown', (e) => {
         const r = canvas.getBoundingClientRect();
         const x = Math.round(((e.clientX - r.left) / r.width) * canvas.width);
         const y = Math.round(((e.clientY - r.top) / r.height) * canvas.height);
