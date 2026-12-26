@@ -14,6 +14,7 @@ using OpenCvSharp.Extensions;
 using STAR.AI.Imaging;
 using STAR.AI.Vision;
 using STAR.Application.Abstractions;
+using STAR.Domain.Entities;
 using STAR_MUTIMEDIA.Models;
 using STAR_MUTIMEDIA.Services.Plugins;
 using Tesseract;
@@ -54,20 +55,27 @@ namespace STAR_MUTIMEDIA.Services
         private readonly List<IDetectionPlugin> _detectionPlugins;
         private readonly string _requestedInferenceProvider;
         private readonly string _inferenceProvider;
+        private readonly IDetectionEventWriter? _eventWriter;
         private readonly System.Threading.Timer? _sessionEvictionTimer;
         private static readonly TimeSpan DefaultSessionIdleTtl = TimeSpan.FromMinutes(30);
 
         public RealTimeDetectionService(string tessDataPath)
-            : this(tessDataPath, "cpu")
+            : this(tessDataPath, "cpu", null)
         {
         }
 
         public RealTimeDetectionService(string tessDataPath, string inferenceProvider)
+            : this(tessDataPath, inferenceProvider, null)
+        {
+        }
+
+        public RealTimeDetectionService(string tessDataPath, string inferenceProvider, IDetectionEventWriter? eventWriter)
         {
             _tessDataPath = tessDataPath ?? throw new ArgumentNullException(nameof(tessDataPath));
             _requestedInferenceProvider = string.IsNullOrWhiteSpace(inferenceProvider)
                 ? "cpu"
                 : inferenceProvider.Trim().ToLowerInvariant();
+            _eventWriter = eventWriter;
             _sessions = new ConcurrentDictionary<string, SessionData>();
             _sessionProfilesPath = Path.Combine(Directory.GetCurrentDirectory(), "Uploads", "session-profiles");
             Directory.CreateDirectory(_sessionProfilesPath);
@@ -370,7 +378,7 @@ namespace STAR_MUTIMEDIA.Services
                 result.MonitoringState = monitoringState;
                 result.HumanTracking = BuildHumanTrackingState(session, detectionData, session.Stats);
                 result.BehaviorAnalysis = BuildBehaviorAnalysis(detectionData, session.Stats, monitoringState);
-                AppendIntelligenceEvents(session, monitoringState, detectionData, result.BehaviorAnalysis);
+                AppendIntelligenceEvents(session, monitoringState, detectionData, result.BehaviorAnalysis, _eventWriter);
                 result.StageTimings = stageTimings;
                 result.DetectorHealth = GetDetectorHealth(sessionId);
                 if (string.Equals(frameData.ProcessingMode, "scene", StringComparison.OrdinalIgnoreCase))
@@ -896,79 +904,88 @@ namespace STAR_MUTIMEDIA.Services
             SessionData session,
             MonitoringState monitoringState,
             DetectionData detectionData,
-            BehaviorAnalysis behavior)
+            BehaviorAnalysis behavior,
+            IDetectionEventWriter? eventWriter = null)
         {
             if (session == null || monitoringState == null)
             {
                 return;
             }
 
+            static void Emit(SessionData s, IDetectionEventWriter? writer, string type, string severity, string message, Dictionary<string, string> ctx, double confidence = 0.0, string? label = null)
+            {
+                var now = DateTime.UtcNow;
+                s.PushEvent(new IntelligenceEvent
+                {
+                    Type = type,
+                    Severity = severity,
+                    Message = message,
+                    TimestampUtc = now,
+                    Context = ctx
+                });
+
+                writer?.TryEnqueue(new DetectionEvent
+                {
+                    EventType = type,
+                    Severity = severity,
+                    Label = label,
+                    Confidence = confidence,
+                    MetadataJson = JsonSerializer.Serialize(ctx),
+                    OccurredAtUtc = now
+                });
+            }
+
             if (monitoringState.OneEyeClosed)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "eye_close_alert",
-                    Severity = "Warning",
-                    Message = $"One eye closed: {monitoringState.OneEyeClosedSide}",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "eye_close_alert", "Warning",
+                    $"One eye closed: {monitoringState.OneEyeClosedSide}",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["side"] = monitoringState.OneEyeClosedSide ?? "unknown"
-                    }
-                });
+                    },
+                    monitoringState.OneEyeClosedConfidence,
+                    "eye");
             }
 
             if (!string.IsNullOrWhiteSpace(monitoringState.StableGesture)
                 && monitoringState.StableGesture.Contains("Raised", StringComparison.OrdinalIgnoreCase))
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "hand_raise_trigger",
-                    Severity = "Info",
-                    Message = "Hand raise trigger fired",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "hand_raise_trigger", "Info",
+                    "Hand raise trigger fired",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["gesture"] = monitoringState.StableGesture
-                    }
-                });
+                    },
+                    monitoringState.StableGestureConfidence,
+                    monitoringState.StableGesture);
             }
 
             if (behavior != null && behavior.EngagementLevel < 25)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "attention_drop",
-                    Severity = "Warning",
-                    Message = "Attention level dropped below threshold",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "attention_drop", "Warning",
+                    "Attention level dropped below threshold",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["engagement"] = behavior.EngagementLevel.ToString("0.0")
-                    }
-                });
+                    },
+                    behavior.EngagementLevel / 100.0);
             }
 
             var hands = detectionData?.Hands?.Count ?? 0;
             var objects = detectionData?.Objects?.Count ?? 0;
             if (hands > 0 && objects > 0)
             {
-                session.PushEvent(new IntelligenceEvent
-                {
-                    Type = "context_fusion",
-                    Severity = "Info",
-                    Message = "Person/gesture/object context fused",
-                    TimestampUtc = DateTime.UtcNow,
-                    Context = new Dictionary<string, string>
+                Emit(session, eventWriter, "context_fusion", "Info",
+                    "Person/gesture/object context fused",
+                    new Dictionary<string, string>
                     {
                         ["sessionId"] = session.SessionId,
                         ["hands"] = hands.ToString(),
                         ["objects"] = objects.ToString()
-                    }
-                });
+                    });
             }
         }
 

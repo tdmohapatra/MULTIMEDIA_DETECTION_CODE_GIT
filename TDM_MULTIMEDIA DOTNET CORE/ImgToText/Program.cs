@@ -16,7 +16,9 @@ using System.Net.Sockets;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.EntityFrameworkCore;
 using STAR.Application.Abstractions;
+using STAR.Infrastructure.Persistence;
 using STAR.Infrastructure.Storage;
 using STAR_MUTIMEDIA.Controllers;
 
@@ -31,6 +33,9 @@ var maxMultipartBytes = builder.Configuration.GetValue<long?>("Security:MaxMulti
 var enableHttpsRedirection = builder.Configuration.GetValue<bool?>("Security:EnableHttpsRedirection") ?? !builder.Environment.IsDevelopment();
 var inferenceProviderConfig = builder.Configuration["Inference:Provider"] ?? "ort-cpu";
 var storageRootPath = builder.Configuration["Storage:RootPath"] ?? Path.Combine(Directory.GetCurrentDirectory(), "Storage");
+var databaseEnabled = builder.Configuration.GetValue<bool>("Database:Enabled");
+var sqlServerConnection = builder.Configuration.GetConnectionString("SqlServer");
+var databaseConfigured = databaseEnabled && !string.IsNullOrWhiteSpace(sqlServerConnection);
 var ratePermitLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:PermitLimit") ?? 120;
 var rateWindowSeconds = builder.Configuration.GetValue<int?>("Security:RateLimit:WindowSeconds") ?? 60;
 var rateQueueLimit = builder.Configuration.GetValue<int?>("Security:RateLimit:QueueLimit") ?? 20;
@@ -145,10 +150,31 @@ if (builder.Environment.IsDevelopment())
     });
 }
 
+// Persistence (SQL Server + EF Core 10, bounded async DetectionEvent writer, retention)
+builder.Services.Configure<PersistenceOptions>(builder.Configuration.GetSection(PersistenceOptions.SectionName));
+if (databaseConfigured)
+{
+    builder.Services.AddDbContextFactory<StarMultimediaDbContext>(options =>
+    {
+        options.UseSqlServer(sqlServerConnection, sql =>
+        {
+            sql.MigrationsAssembly(typeof(StarMultimediaDbContext).Assembly.FullName);
+            sql.EnableRetryOnFailure(maxRetryCount: 3, maxRetryDelay: TimeSpan.FromSeconds(5), errorNumbersToAdd: null);
+        });
+    });
+    builder.Services.AddSingleton<IDetectionEventBatchSink, EfCoreDetectionEventBatchSink>();
+    builder.Services.AddSingleton<DetectionEventWriter>();
+    builder.Services.AddSingleton<IDetectionEventWriter>(sp => sp.GetRequiredService<DetectionEventWriter>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<DetectionEventWriter>());
+    builder.Services.AddSingleton<RetentionCleanupService>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<RetentionCleanupService>());
+}
+
 // Real-time detection service
 builder.Services.AddSingleton<IRealTimeDetectionService>(provider =>
 {
-    return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig);
+    var eventWriter = provider.GetService<IDetectionEventWriter>();
+    return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig, eventWriter);
 });
 
 // Observability (production-grade logging + memory monitoring)
@@ -284,7 +310,7 @@ foreach (var modelFile in requiredModels)
     }
 }
 
-app.MapGet("/ready", () =>
+app.MapGet("/ready", async (IServiceProvider services, CancellationToken ct) =>
 {
     var missingItems = new List<string>();
 
@@ -303,19 +329,39 @@ app.MapGet("/ready", () =>
         }
     }
 
-    if (missingItems.Count > 0)
+    bool? dbReachable = null;
+    if (databaseConfigured)
+    {
+        try
+        {
+            var dbFactory = services.GetService<IDbContextFactory<StarMultimediaDbContext>>();
+            if (dbFactory != null)
+            {
+                await using var db = await dbFactory.CreateDbContextAsync(ct);
+                dbReachable = await db.Database.CanConnectAsync(ct);
+            }
+        }
+        catch
+        {
+            dbReachable = false;
+        }
+    }
+
+    if (missingItems.Count > 0 || dbReachable == false)
     {
         return Results.Json(new
         {
             status = "NotReady",
-            missing = missingItems
+            missing = missingItems,
+            database = new { enabled = databaseConfigured, reachable = dbReachable }
         }, statusCode: 503);
     }
 
     return Results.Ok(new
     {
         status = "Ready",
-        timestamp = DateTime.UtcNow
+        timestamp = DateTime.UtcNow,
+        database = new { enabled = databaseConfigured, reachable = dbReachable }
     });
 });
 

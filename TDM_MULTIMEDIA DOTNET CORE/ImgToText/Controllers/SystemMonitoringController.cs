@@ -1,5 +1,10 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using STAR.Application.Abstractions;
+using STAR.Infrastructure.Persistence;
 using STAR_MUTIMEDIA.Services.Observability;
 
 namespace STAR_MUTIMEDIA.Controllers
@@ -10,11 +15,19 @@ namespace STAR_MUTIMEDIA.Controllers
     {
         private readonly IMemoryMonitoringService _memory;
         private readonly IApplicationLoggingService _logs;
+        private readonly IDetectionEventWriter? _eventWriter;
+        private readonly IDbContextFactory<StarMultimediaDbContext>? _dbFactory;
 
-        public SystemMonitoringController(IMemoryMonitoringService memory, IApplicationLoggingService logs)
+        public SystemMonitoringController(
+            IMemoryMonitoringService memory,
+            IApplicationLoggingService logs,
+            IDetectionEventWriter? eventWriter = null,
+            IDbContextFactory<StarMultimediaDbContext>? dbFactory = null)
         {
             _memory = memory;
             _logs = logs;
+            _eventWriter = eventWriter;
+            _dbFactory = dbFactory;
         }
 
         [HttpGet("health")]
@@ -53,6 +66,31 @@ namespace STAR_MUTIMEDIA.Controllers
             return Ok(new
             {
                 recent = _logs.GetRecent(count)
+            });
+        }
+
+        [HttpGet("persistence")]
+        public async Task<IActionResult> Persistence(CancellationToken ct)
+        {
+            bool? connected = null;
+            if (_dbFactory != null)
+            {
+                try
+                {
+                    await using var db = await _dbFactory.CreateDbContextAsync(ct);
+                    connected = await db.Database.CanConnectAsync(ct);
+                }
+                catch
+                {
+                    connected = false;
+                }
+            }
+
+            return Ok(new
+            {
+                databaseEnabled = _dbFactory != null,
+                databaseConnected = connected,
+                eventWriter = _eventWriter?.GetMetrics()
             });
         }
     }

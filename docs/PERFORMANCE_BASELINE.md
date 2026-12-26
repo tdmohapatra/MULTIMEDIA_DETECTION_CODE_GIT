@@ -98,3 +98,18 @@ Same fixture (`camera_capture_20251008_230615.png`, `1280×720` PNG), `.NET 10.0
 - **Skip annotated JPEG (`returnAnnotatedImage: false`):** Eliminated `~10–17 ms` render **and** eliminated the `3.26 s` P95 GC/LOH stall (`P95: 3,260 ms → 161 ms` on `ort-cpu`, `101.7 ms` on `ort-dml-1`).
 - **Default provider policy:** `appsettings.json` defaults to portable **`ort-cpu`** (`127.1 ms`, `7.87 FPS`). Operators on dual-GPU Windows laptops with discrete NVIDIA/AMD GPU #1 can set `Inference__Provider=ort-dml-1` to hit **`95.7 ms` (`10.45 FPS`, P95 `101.7 ms`, `266.1 MB` RAM)**.
 - **Next step to hit `15–24 FPS` YOLO:** Export dynamic or dedicated `yolov8n_416.onnx` / `yolov8n_512.onnx` (Phase 5 `python-ai/` Ultralytics exporter) and send `640×360` JPEG frames from browser clients instead of `1280×720` PNG.
+
+---
+
+## 6. Phase 3 SQL Server & Event Writer Benchmarks (`2026-12-27`)
+
+Isolated `StarMultimediaDb_Test_<guid>` on local **SQL Server 2022 Developer Edition** (`shaheb`, `MSSQLSERVER`), `.NET 10.0.302` Release, `EF Core 10.0.5`, executed via `Phase3BenchmarkTests`:
+
+| Metric | Measured Result | Target | Verdict |
+|---|---|---|---|
+| Event enqueue latency (`n=1,000`) | avg **`0.25 µs`** · P50 **`0.20 µs`** · P95 **`0.30 µs`** · P99 **`1.10 µs`** | Non-blocking | **Pass** |
+| Batch insertion throughput (`1,000` events, `BatchSize=100`) | **`1,457.1 rows/s`** (`10` batches, `686.3 ms` total, `lastBatchMs=40.95 ms`, `peakQueueDepth=999`) | High-throughput | **Pass** |
+| Indexed DB query (`n=50`, top-25 paginated `AsNoTracking`) | avg **`1.74 ms`** · P50 **`1.52 ms`** · P95 **`3.35 ms`** · P99 **`4.79 ms`** | `P95 <= 50 ms` | **Pass (`15×` headroom)** |
+| Inference `standard` (`ort-cpu`, `n=20`, DB **OFF** vs **ON**) | OFF: `21.8 ms` (`45.92 FPS`, P95 `26.7 ms`) · ON: **`20.3 ms` (`49.28 FPS`, P95 `24.7 ms`)** | No regression | **Pass (`0%` overhead)** |
+| Inference `yolo640` (`ort-cpu`, `n=20`, DB **OFF** vs **ON**) | OFF: `100.5 ms` (`9.95 FPS`, P95 `235.3 ms`) · ON: **`88.1 ms` (`11.35 FPS`, P95 `119.9 ms`)** | No regression | **Pass (`46/46` events persisted, `0` drops)** |
+| Process Working Set (benchmark run) | `190.7 MB → 229.2 MB` (`+38.5 MB`) | Bounded | **Pass** |

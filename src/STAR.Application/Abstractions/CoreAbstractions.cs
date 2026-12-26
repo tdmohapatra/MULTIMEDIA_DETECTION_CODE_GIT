@@ -1,3 +1,4 @@
+using STAR.Domain.Entities;
 using STAR.Domain.Vision;
 
 namespace STAR.Application.Abstractions;
@@ -10,6 +11,27 @@ public interface IClock
 public sealed class SystemClock : IClock
 {
     public DateTime UtcNow => DateTime.UtcNow;
+}
+
+public sealed record EventWriterMetrics(
+    int QueueDepth,
+    int CriticalQueueDepth,
+    long EnqueuedEvents,
+    long PersistedEvents,
+    long TotalBatches,
+    long DroppedInfoEvents,
+    long DroppedCriticalEvents,
+    long FailedBatches,
+    long DroppedAfterRetryEvents,
+    long RetryCount,
+    double LastEnqueueLatencyUs,
+    double LastBatchDurationMs,
+    string OverflowPolicy);
+
+public interface IDetectionEventWriter
+{
+    bool TryEnqueue(DetectionEvent detectionEvent);
+    EventWriterMetrics GetMetrics();
 }
 
 public sealed record YoloDetectionOptions(

@@ -206,11 +206,23 @@ erDiagram
 
 | Table | Default Retention | Mechanism |
 |---|---|---|
-| `DetectionEvent` | `30 days` (`Info`), `180 days` (`Warning`/`Critical`) | Daily `IHostedService` batched delete (`DELETE TOP (5000)`) |
-| `AuditEvent` | `365 days` | Archive/purge job (configurable compliance policy) |
-| `DocumentArtifact` | `30 days` (temp exports: `7 days`) | Delete metadata + physical file at `ExpiresAtUtc` |
+| `DetectionEvent` | `30 days` (`Info`), `180 days` (`Warning`/`Critical`) | Daily `RetentionCleanupService` batched `ExecuteDeleteAsync` |
+| `AuditEvent` | `365 days` | Daily batched delete (writes `RetentionCleanup` audit entry) |
+| `DocumentArtifact` | `30 days` (or `ExpiresAtUtc`) | Batched delete (configurable compliance policy) |
 | `ModelBenchmark` | Indefinite (small volume) | Manual prune |
 | `VisionSession` | `90 days` metadata (sessions expire after `30 min` idle) | TTL cleanup marks `EndedAtUtc` |
+
+### Safety Guardrails (`RetentionCleanupService`)
+- Rejects any retention duration `< MinAllowedRetentionDays` (default `1`).
+- Halts cleanup once `MaxRowsPerRun` (default `50,000`) rows are deleted in a single run (`Outcome = "CappedBySafetyLimit"`).
+- Records every execution summary in `AuditEvents`.
+
+### Event Writer Overflow Policy (`SeverityAwareDropInfo`)
+- Primary bounded `Channel<DetectionEvent>` (`Capacity = 2048`): non-blocking `TryWrite` only (never stalls inference).
+- On saturation: `Info` events are dropped immediately and counted (`DroppedInfoEvents`, rate-limited `LogWarning` every 5s).
+- `Warning` / `Critical` / `Alert` events route to a dedicated bounded critical overflow channel (`CriticalCapacity = 512`), drained **before** primary events.
+- If the critical channel is also full: `DroppedCriticalEvents` increments and `LogError` fires immediately (never silently discarded).
+- Graceful shutdown drains already-queued and in-flight batches under `ShutdownDrainSeconds` (`10 s`).
 
 ---
 
