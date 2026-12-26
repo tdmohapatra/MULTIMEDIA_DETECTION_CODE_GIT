@@ -217,6 +217,7 @@ builder.Services.AddSingleton<ICacheService>(sp =>
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddSingleton<IFileStorageService>(_ => new LocalFileStorageService(storageRootPath));
 builder.Services.AddSingleton<PlatformRuntimeStore>();
+builder.Services.AddSingleton<BackendCameraGestureService>();
 builder.Services.AddSingleton<PlatformPersistenceBridge>();
 builder.Services.AddSingleton(_ => new AuthTokenService(
     builder.Configuration["Security:JwtSigningKey"],

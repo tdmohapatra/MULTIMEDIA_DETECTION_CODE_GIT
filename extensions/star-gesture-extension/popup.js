@@ -4,7 +4,6 @@ const apiDot = document.getElementById('apiDot');
 const apiText = document.getElementById('apiText');
 const liveGest = document.getElementById('liveGest');
 const liveAct = document.getElementById('liveAct');
-
 const mapList = document.getElementById('mapList');
 
 async function loadProfiles() {
@@ -87,21 +86,43 @@ document.getElementById('openAppBtn').addEventListener('click', () => {
   chrome.tabs.create({ url: 'http://localhost:5080/Dashboard' });
 });
 
-// Mini live camera inside extension popup via http://localhost:5080 iframe (bypasses chrome-extension:// getUserMedia block)
+// Backend OpenCvSharp VideoCapture(0) preview inside extension popup
 const camBtn = document.getElementById('camBtn');
-const camFrame = document.getElementById('extCamFrame');
-let camOpen = false;
+const camImg = document.getElementById('extCamImg');
+let camTimer = null;
 
-camBtn.addEventListener('click', () => {
-  camOpen = !camOpen;
-  if (camOpen) {
-    camFrame.src = 'http://localhost:5080/ModelCanvas';
-    camFrame.style.display = 'block';
-    camBtn.textContent = 'Close Camera';
+function startPreviewLoop(base) {
+  if (camTimer) clearInterval(camTimer);
+  camImg.style.display = 'block';
+  camBtn.textContent = 'Close Camera';
+  camTimer = setInterval(() => {
+    camImg.src = `${base}/api/v2/gestures/preview?t=${Date.now()}`;
+  }, 120);
+}
+
+function stopPreviewLoop() {
+  if (camTimer) { clearInterval(camTimer); camTimer = null; }
+  camImg.style.display = 'none';
+  camImg.removeAttribute('src');
+  camBtn.textContent = 'Open Camera';
+}
+
+(async () => {
+  const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
+  try {
+    const r = await fetch(`${base}/api/v2/gestures/camera/status`);
+    if (r.ok && (await r.json()).running) startPreviewLoop(base);
+  } catch { }
+})();
+
+camBtn.addEventListener('click', async () => {
+  const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
+  if (camTimer) {
+    await fetch(`${base}/api/v2/gestures/camera/stop`, { method: 'POST' }).catch(() => {});
+    stopPreviewLoop();
   } else {
-    camFrame.src = 'about:blank';
-    camFrame.style.display = 'none';
-    camBtn.textContent = 'Open Camera';
+    await fetch(`${base}/api/v2/gestures/camera/start`, { method: 'POST' }).catch(() => {});
+    startPreviewLoop(base);
   }
 });
 

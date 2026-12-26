@@ -43,6 +43,7 @@ public sealed class PlatformV2Controller : ControllerBase
     private readonly IDbContextFactory<StarMultimediaDbContext>? _dbFactory;
     private readonly PlatformPersistenceBridge _bridge;
     private readonly IHttpClientFactory? _httpClientFactory;
+    private readonly BackendCameraGestureService? _bgCamera;
 
     public PlatformV2Controller(
         PlatformRuntimeStore store,
@@ -58,7 +59,8 @@ public sealed class PlatformV2Controller : ControllerBase
         IDetectionEventWriter? eventWriter = null,
         IDbContextFactory<StarMultimediaDbContext>? dbFactory = null,
         PlatformPersistenceBridge? bridge = null,
-        IHttpClientFactory? httpClientFactory = null)
+        IHttpClientFactory? httpClientFactory = null,
+        BackendCameraGestureService? bgCamera = null)
     {
         _store = store;
         _detectionService = detectionService;
@@ -74,6 +76,7 @@ public sealed class PlatformV2Controller : ControllerBase
         _dbFactory = dbFactory;
         _bridge = bridge ?? new PlatformPersistenceBridge(dbFactory);
         _httpClientFactory = httpClientFactory;
+        _bgCamera = bgCamera;
     }
 
     // ==================== PHASE 13: AUTH, RBAC & AUDIT ====================
@@ -675,6 +678,34 @@ public sealed class PlatformV2Controller : ControllerBase
         if (guard != null) return guard;
         _store.OsMouseEnabled = req.Enabled;
         return Ok(new { osMouseEnabled = _store.OsMouseEnabled });
+    }
+
+    [HttpPost("gestures/camera/start")]
+    public IActionResult StartBackendCamera([FromQuery] int device = 0)
+    {
+        if (_bgCamera == null) return StatusCode(503, new { error = "Backend camera service unavailable." });
+        _bgCamera.Start(device);
+        return Ok(new { running = _bgCamera.IsRunning, error = _bgCamera.LastError });
+    }
+
+    [HttpPost("gestures/camera/stop")]
+    public IActionResult StopBackendCamera()
+    {
+        _bgCamera?.Stop();
+        return Ok(new { running = false });
+    }
+
+    [HttpGet("gestures/camera/status")]
+    public IActionResult BackendCameraStatus() =>
+        Ok(new { running = _bgCamera?.IsRunning ?? false, error = _bgCamera?.LastError });
+
+    [HttpGet("gestures/preview")]
+    public IActionResult GetBackendCameraPreview()
+    {
+        var jpg = _bgCamera?.GetLatestJpeg();
+        if (jpg == null || jpg.Length == 0)
+            return NoContent();
+        return File(jpg, "image/jpeg");
     }
 
     // ==================== PHASE 10: STAR SAFETY MONITOR ====================
