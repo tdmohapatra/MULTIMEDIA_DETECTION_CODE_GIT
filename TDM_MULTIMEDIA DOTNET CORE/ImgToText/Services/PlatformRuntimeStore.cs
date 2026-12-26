@@ -44,6 +44,7 @@ namespace STAR_MUTIMEDIA.Services
         public GestureCommandDebouncer GestureDebouncer { get; private set; } = new(requiredConsecutiveFrames: 3, cooldown: TimeSpan.FromSeconds(2));
         public (string? Gesture, string? Command, DateTime? ActivatedAtUtc) LatestActivatedGesture { get; set; }
         public DateTime? LastExtensionHeartbeatUtc { get; set; }
+        public volatile bool OsMouseEnabled;
 
         public long TotalOcrJobs => Interlocked.Read(ref _totalOcrJobs);
         public double AvgOcrMs => TotalOcrJobs > 0 ? Math.Round(Interlocked.Read(ref _totalOcrMsTicks) / 1000.0 / TotalOcrJobs, 2) : 0;

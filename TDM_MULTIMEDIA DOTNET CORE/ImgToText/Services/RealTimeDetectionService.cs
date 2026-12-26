@@ -388,6 +388,15 @@ namespace STAR_MUTIMEDIA.Services
                             _runtimeStore.LatestActivatedGesture = (activated, matched?.Command, DateTime.UtcNow);
                         }
                     }
+                    if (_runtimeStore.OsMouseEnabled && detectionData.Hands.Count > 0 && detectionData.Hands[0].Landmarks.Count > 8)
+                    {
+                        var tip = detectionData.Hands[0].Landmarks[8];
+                        WindowsMouseBridge.MoveCursorNormalized(tip.X, tip.Y, mirrorX: true);
+                        if (topGesture != null && (topGesture.Type == "Pointing" || topGesture.Type == "Fist") && topGesture.Confidence >= 0.70)
+                        {
+                            WindowsMouseBridge.TryLeftClick();
+                        }
+                    }
                 }
                 result.EyeMovements = eyeMovements;
                 result.VitalMetrics = vitalMetrics;

@@ -665,7 +665,16 @@ public sealed class PlatformV2Controller : ControllerBase
     {
         var last = _store.LastExtensionHeartbeatUtc;
         var connected = last.HasValue && (DateTime.UtcNow - last.Value) < TimeSpan.FromSeconds(6);
-        return Ok(new { connected, lastSeenUtc = last });
+        return Ok(new { connected, lastSeenUtc = last, osMouseEnabled = _store.OsMouseEnabled });
+    }
+
+    [HttpPost("gestures/os-mouse")]
+    public IActionResult ToggleOsMouse([FromBody] RecordingToggleRequest req)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        _store.OsMouseEnabled = req.Enabled;
+        return Ok(new { osMouseEnabled = _store.OsMouseEnabled });
     }
 
     // ==================== PHASE 10: STAR SAFETY MONITOR ====================

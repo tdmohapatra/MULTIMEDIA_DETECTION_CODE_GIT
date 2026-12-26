@@ -9,6 +9,7 @@
     </div>
     <div class="d-flex align-items-center gap-2 flex-wrap">
         <span id="gestExtBadge" class="star-status-pill">Extension: Checking…</span>
+        <button id="gestOsMouseBtn" type="button" class="btn btn-outline-warning btn-sm">Enable OS Mouse</button>
         <button id="gestHudBtn" type="button" class="btn btn-outline-info btn-sm">Show Floating Palm HUD</button>
         <a class="btn btn-outline-secondary btn-sm" href="/ModelCanvas">Full Model Canvas</a>
     </div>
@@ -101,7 +102,16 @@
     const hud = document.getElementById('gestFloatingHud');
     const hudCanvas = document.getElementById('gestHudCanvas');
     const hudCtx = hudCanvas.getContext('2d');
+    const osMouseBtn = document.getElementById('gestOsMouseBtn');
+    let osMouseEnabled = false;
     let extTimer = null;
+
+    osMouseBtn.addEventListener('click', async () => {
+        const res = await StarClient.post('/api/v2/gestures/os-mouse', { enabled: !osMouseEnabled });
+        osMouseEnabled = !!res.osMouseEnabled;
+        osMouseBtn.textContent = osMouseEnabled ? 'Disable OS Mouse' : 'Enable OS Mouse';
+        osMouseBtn.className = osMouseEnabled ? 'btn btn-warning btn-sm' : 'btn btn-outline-warning btn-sm';
+    });
 
     function drawHudIdle() {
         hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
