@@ -79,6 +79,7 @@ public sealed class BackendCameraGestureService : IDisposable
 
             cap.Set(VideoCaptureProperties.FrameWidth, 640);
             cap.Set(VideoCaptureProperties.FrameHeight, 360);
+            cap.Set(VideoCaptureProperties.BufferSize, 1);
 
             using var frame = new Mat();
             using var small = new Mat();

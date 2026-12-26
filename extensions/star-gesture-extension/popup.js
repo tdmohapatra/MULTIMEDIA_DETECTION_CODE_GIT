@@ -92,16 +92,25 @@ const camImg = document.getElementById('extCamImg');
 let camTimer = null;
 
 function startPreviewLoop(base) {
-  if (camTimer) clearInterval(camTimer);
+  if (camTimer) { clearTimeout(camTimer); camTimer = null; }
   camImg.style.display = 'block';
   camBtn.textContent = 'Close Camera';
-  camTimer = setInterval(() => {
+  let active = true;
+  const loadNext = () => {
+    if (!active || camTimer === null) return;
     camImg.src = `${base}/api/v2/gestures/preview?t=${Date.now()}`;
-  }, 60);
+  };
+  camImg.onload = () => { if (active) camTimer = setTimeout(loadNext, 40); };
+  camImg.onerror = () => { if (active) camTimer = setTimeout(loadNext, 150); };
+  camTimer = setTimeout(loadNext, 10);
+  camImg._stop = () => { active = false; };
 }
 
 function stopPreviewLoop() {
-  if (camTimer) { clearInterval(camTimer); camTimer = null; }
+  if (camImg._stop) { camImg._stop(); camImg._stop = null; }
+  if (camTimer) { clearTimeout(camTimer); camTimer = null; }
+  camImg.onload = null;
+  camImg.onerror = null;
   camImg.style.display = 'none';
   camImg.removeAttribute('src');
   camBtn.textContent = 'Open Camera';
