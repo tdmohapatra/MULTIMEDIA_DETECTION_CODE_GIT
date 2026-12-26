@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>STAR Gesture Camera</title>
+  <style>
+    body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; background: #0b1120; color: #f1f5f9; margin: 0; padding: 16px; display: flex; flex-direction: column; align-items: center; }
+    .box { width: 100%; max-width: 480px; background: #131f38; border: 1px solid #263b5e; border-radius: 8px; padding: 12px; }
+    h1 { font-size: 14px; margin: 0 0 8px; color: #38bdf8; text-transform: uppercase; letter-spacing: 0.05em; }
+    video { width: 100%; border-radius: 6px; background: #050a14; border: 1px solid #263b5e; }
+    .row { display: flex; justify-content: space-between; margin-top: 8px; font-size: 13px; }
+    button { margin-top: 10px; width: 100%; padding: 8px; border: 0; border-radius: 4px; background: #ef4444; color: #fff; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h1>STAR Gesture Camera</h1>
+    <video id="camVideo" autoplay playsinline muted></video>
+    <div class="row">
+      <span>Gesture: <strong id="gName" style="color:#38bdf8;">—</strong></span>
+      <span>Action: <code id="gAct">—</code></span>
+    </div>
+    <button id="stopBtn" type="button">Stop Camera</button>
+  </div>
+  <script src="camera.js"></script>
+</body>
+</html>

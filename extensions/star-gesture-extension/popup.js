@@ -102,37 +102,8 @@ function stopExtCam() {
   camBtn.textContent = 'Open Camera';
 }
 
-camBtn.addEventListener('click', async () => {
-  if (camStream) { stopExtCam(); return; }
-  try {
-    camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-    camVideo.srcObject = camStream;
-    camVideo.style.display = 'block';
-    camBtn.textContent = 'Close Camera';
-    const c = document.createElement('canvas');
-    c.width = 320; c.height = 180;
-    const ctx = c.getContext('2d');
-    camTimer = setInterval(async () => {
-      if (!camStream || !camVideo.videoWidth) return;
-      ctx.drawImage(camVideo, 0, 0, c.width, c.height);
-      const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
-      try {
-        await fetch(`${base}/api/Detection/process-frame`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            sessionId: camSession,
-            frameNumber: Date.now(),
-            processingMode: 'standard',
-            imageData: c.toDataURL('image/jpeg', 0.7),
-            returnAnnotatedImage: false
-          })
-        });
-      } catch { }
-    }, 350);
-  } catch {
-    liveGest.textContent = 'Camera Blocked';
-  }
+camBtn.addEventListener('click', () => {
+  chrome.tabs.create({ url: chrome.runtime.getURL('camera.html') });
 });
 
 window.addEventListener('unload', stopExtCam);
