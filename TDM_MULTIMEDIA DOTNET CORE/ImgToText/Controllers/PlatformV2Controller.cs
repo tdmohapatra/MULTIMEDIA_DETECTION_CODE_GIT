@@ -921,6 +921,144 @@ public sealed class PlatformV2Controller : ControllerBase
         return Ok(new { items });
     }
 
+    // ==================== INTELLIGENCE 3.0: EVENT CENTER, COPILOT & REPORTS ====================
+
+    [HttpGet("events")]
+    public IActionResult ListIncidents(
+        [FromQuery] string? status = null,
+        [FromQuery] string? severity = null,
+        [FromQuery] Guid? zoneId = null,
+        [FromQuery] string? q = null)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+
+        var items = _store.Incidents.Values.AsEnumerable();
+        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<IncidentStatus>(status, true, out var st))
+            items = items.Where(i => i.Status == st);
+        if (!string.IsNullOrWhiteSpace(severity))
+            items = items.Where(i => i.Severity.Equals(severity, StringComparison.OrdinalIgnoreCase));
+        if (zoneId.HasValue)
+            items = items.Where(i => i.ZoneId == zoneId.Value);
+        if (!string.IsNullOrWhiteSpace(q))
+            items = items.Where(i =>
+                i.ZoneName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                i.EventType.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+        return Ok(new { advisory = true, items = items.OrderByDescending(i => i.LastSeenUtc).Take(200) });
+    }
+
+    [HttpPost("events/{id:guid}/acknowledge")]
+    public async Task<IActionResult> AcknowledgeIncident(Guid id, CancellationToken ct)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        var actor = TryGetPrincipal()?.Email ?? "operator";
+        if (!_store.AcknowledgeIncident(id, actor))
+            return NotFound(new { error = "Incident not found." });
+        await WriteAuditAsync("events.incident.acknowledged", "SafetyIncident", id.ToString(), "Acknowledged", actor, ct);
+        return Ok(new { id, status = "Acknowledged", advisory = true });
+    }
+
+    [HttpPost("events/{id:guid}/resolve")]
+    public async Task<IActionResult> ResolveIncident(Guid id, [FromBody] ResolveIncidentRequest? req, CancellationToken ct)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleOperator, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        if (!_store.ResolveIncident(id, req?.ResolutionNotes))
+            return NotFound(new { error = "Incident not found." });
+        await WriteAuditAsync("events.incident.resolved", "SafetyIncident", id.ToString(), "Resolved", TryGetPrincipal()?.Email, ct);
+        return Ok(new { id, status = "Resolved", advisory = true });
+    }
+
+    [HttpPost("copilot/ask")]
+    public IActionResult AskCopilot([FromBody] CopilotAskRequest req)
+    {
+        var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+        if (string.IsNullOrWhiteSpace(req.Question))
+            return BadRequest(new { error = "Question is required." });
+
+        var q = req.Question.Trim().ToLowerInvariant();
+        var incidents = _store.Incidents.Values.OrderByDescending(i => i.LastSeenUtc).ToList();
+        var cameras = _store.Cameras.Values.ToList();
+        var topLabels = _store.DetectionLabelCounts.OrderByDescending(kv => kv.Value).Take(5).ToList();
+        var evidence = new List<object>();
+        string answer;
+
+        if (q.Contains("unacknowledged") || q.Contains("open") || q.Contains("alert") || q.Contains("restricted"))
+        {
+            var open = incidents.Where(i => i.Status == IncidentStatus.Open).Take(10).ToList();
+            evidence.AddRange(open.Select(i => new { i.Id, i.ZoneName, i.EventType, i.Label, i.Confidence, status = i.Status.ToString(), i.FirstSeenUtc, i.DwellSeconds }));
+            answer = open.Count > 0
+                ? $"Found {open.Count} open advisory incident(s). Most recent: {open[0].Label} in {open[0].ZoneName} ({open[0].EventType}, conf {open[0].Confidence:P0}, dwell {open[0].DwellSeconds:F1}s)."
+                : "No open or unacknowledged safety incidents are currently recorded.";
+        }
+        else if (q.Contains("camera") || q.Contains("offline"))
+        {
+            evidence.AddRange(cameras.Select(c => new { c.Id, c.Name, c.SourceType, c.RecordingEnabled }));
+            answer = $"There are {cameras.Count} registered camera(s): {string.Join(", ", cameras.Select(c => $"{c.Name} ({c.SourceType})"))}.";
+        }
+        else if (q.Contains("detect") || q.Contains("most") || q.Contains("label"))
+        {
+            evidence.AddRange(topLabels.Select(kv => new { label = kv.Key, count = kv.Value }));
+            answer = topLabels.Count > 0
+                ? $"Top detected labels in this session: {string.Join(", ", topLabels.Select(kv => $"{kv.Key} ({kv.Value})"))}. Total vision analyses: {_store.TotalVisionAnalyses}."
+                : "No detections have been recorded in this session yet.";
+        }
+        else
+        {
+            evidence.AddRange(incidents.Take(5).Select(i => new { i.Id, i.ZoneName, i.EventType, i.Label, status = i.Status.ToString(), i.LastSeenUtc }));
+            answer = $"Session summary: {cameras.Count} camera(s), {_store.Zones.Count} safety zone(s), {incidents.Count} incident(s) ({incidents.Count(i => i.Status == IncidentStatus.Open)} open), {_store.DocumentJobs.Count} OCR job(s), and {_store.TotalVisionAnalyses} vision analyses.";
+        }
+
+        return Ok(new
+        {
+            question = req.Question,
+            answer,
+            advisory = true,
+            disclaimer = "Evidence-grounded summary from live STAR telemetry; verify incidents before operational action.",
+            evidence
+        });
+    }
+
+    [HttpGet("reports/summary")]
+    public IActionResult ExportOperationsReport([FromQuery] string format = "json")
+    {
+        var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
+        if (guard != null) return guard;
+
+        var incidents = _store.Incidents.Values.OrderByDescending(i => i.LastSeenUtc).ToList();
+        var report = new
+        {
+            generatedAtUtc = DateTime.UtcNow,
+            camerasMonitored = _store.Cameras.Count,
+            safetyZones = _store.Zones.Count,
+            totalVisionAnalyses = _store.TotalVisionAnalyses,
+            totalOcrJobs = _store.TotalOcrJobs,
+            incidentsTotal = incidents.Count,
+            openIncidents = incidents.Count(i => i.Status == IncidentStatus.Open),
+            acknowledgedIncidents = incidents.Count(i => i.Status == IncidentStatus.Acknowledged),
+            resolvedIncidents = incidents.Count(i => i.Status == IncidentStatus.Resolved),
+            modelLimitations = "YOLOv8n ONNX uses static 640x640 input; safety alerts and FER+ estimates are advisory only.",
+            incidents = incidents.Take(50)
+        };
+
+        if (format.Equals("csv", StringComparison.OrdinalIgnoreCase))
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("IncidentId,EventType,ZoneName,Label,Confidence,Severity,Status,DwellSeconds,FirstSeenUtc,LastSeenUtc");
+            foreach (var i in incidents)
+            {
+                sb.AppendLine($"{i.Id},{CsvEsc(i.EventType)},\"{CsvEsc(i.ZoneName)}\",\"{CsvEsc(i.Label)}\",{i.Confidence:F2},{i.Severity},{i.Status},{i.DwellSeconds:F1},{i.FirstSeenUtc:O},{i.LastSeenUtc:O}");
+            }
+            return File(Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", "star-operations-report.csv");
+        }
+
+        return Ok(report);
+    }
+
     // ==================== PHASE 12: STAR ANALYTICS ====================
 
     [HttpGet("analytics/summary")]
@@ -1040,12 +1178,13 @@ public sealed class PlatformV2Controller : ControllerBase
         var alerts = _store.ZoneEvaluator.Evaluate(_store.GetActiveDomainZones(), domainEntities);
         foreach (var a in alerts)
         {
-            var alertRecord = new SafetyAlertRecord(Guid.NewGuid(), a.ZoneId, a.ZoneName, a.Label, a.TrackId, a.Confidence, a.Severity, Advisory: true, Acknowledged: false, DateTime.UtcNow);
+            var incident = _store.UpsertIncident(a);
+            var alertRecord = new SafetyAlertRecord(incident.Id, a.ZoneId, a.ZoneName, a.Label, a.TrackId, a.Confidence, a.Severity, Advisory: true, Acknowledged: false, DateTime.UtcNow);
             _store.PushAlert(alertRecord);
             _eventWriter?.TryEnqueue(new DetectionEvent
             {
                 DetectionZoneId = a.ZoneId,
-                EventType = "zone_intrusion",
+                EventType = a.EventType,
                 Severity = a.Severity,
                 Label = a.Label,
                 TrackId = a.TrackId,
@@ -1134,3 +1273,6 @@ public sealed record CompareDocumentsRequest(Guid? LeftJobId = null, Guid? Right
 public sealed record RegisterModelRequest(string ModelKey, string FileName, string? Version = "1.0.0", string? TaskType = "ObjectDetection", string? Format = "ONNX", string? ProviderDefault = "ort-cpu", string? InputShapeJson = "[1,3,640,640]");
 public sealed record EvaluateFixtureRequest(string? FixtureFileName = null, string? ExpectedLabel = "person", string? Provider = "ort-cpu", double ConfidenceThreshold = 0.40);
 public sealed record RunBenchmarkRequest(string? Provider = "ort-cpu", int InputSize = 640, int Runs = 5);
+
+public sealed record ResolveIncidentRequest(string? ResolutionNotes = null);
+public sealed record CopilotAskRequest(string Question);

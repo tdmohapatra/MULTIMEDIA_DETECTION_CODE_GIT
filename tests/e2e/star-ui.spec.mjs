@@ -6,6 +6,7 @@ const moduleRoutes = [
   { path: '/DocumentAI', heading: 'STAR Document AI' },
   { path: '/GestureControl', heading: 'STAR Gesture Control' },
   { path: '/SafetyMonitor', heading: 'STAR Safety Monitor' },
+  { path: '/EventCenter', heading: 'Event Center' },
   { path: '/AIResearchLab', heading: 'STAR AI Research Lab' },
   { path: '/Analytics', heading: 'STAR Analytics' },
   { path: '/Settings', heading: 'Settings & Security' }

@@ -36,6 +36,10 @@ public sealed class PlatformController : Controller
     [HttpGet("/Platform/SafetyMonitor")]
     public IActionResult SafetyMonitor() { SetApiBase(); return View(); }
 
+    [HttpGet("/EventCenter")]
+    [HttpGet("/Platform/EventCenter")]
+    public IActionResult EventCenter() { SetApiBase(); return View(); }
+
     [HttpGet("/AIResearchLab")]
     [HttpGet("/Platform/ResearchLab")]
     public IActionResult ResearchLab() { SetApiBase(); return View(); }

@@ -56,26 +56,28 @@ namespace STAR_MUTIMEDIA.Services
         private readonly string _requestedInferenceProvider;
         private readonly string _inferenceProvider;
         private readonly IDetectionEventWriter? _eventWriter;
+        private readonly PlatformRuntimeStore? _runtimeStore;
         private readonly System.Threading.Timer? _sessionEvictionTimer;
         private static readonly TimeSpan DefaultSessionIdleTtl = TimeSpan.FromMinutes(30);
 
         public RealTimeDetectionService(string tessDataPath)
-            : this(tessDataPath, "cpu", null)
+            : this(tessDataPath, "cpu", null, null)
         {
         }
 
         public RealTimeDetectionService(string tessDataPath, string inferenceProvider)
-            : this(tessDataPath, inferenceProvider, null)
+            : this(tessDataPath, inferenceProvider, null, null)
         {
         }
 
-        public RealTimeDetectionService(string tessDataPath, string inferenceProvider, IDetectionEventWriter? eventWriter)
+        public RealTimeDetectionService(string tessDataPath, string inferenceProvider, IDetectionEventWriter? eventWriter, PlatformRuntimeStore? runtimeStore = null)
         {
             _tessDataPath = tessDataPath ?? throw new ArgumentNullException(nameof(tessDataPath));
             _requestedInferenceProvider = string.IsNullOrWhiteSpace(inferenceProvider)
                 ? "cpu"
                 : inferenceProvider.Trim().ToLowerInvariant();
             _eventWriter = eventWriter;
+            _runtimeStore = runtimeStore;
             _sessions = new ConcurrentDictionary<string, SessionData>();
             _sessionProfilesPath = Path.Combine(Directory.GetCurrentDirectory(), "Uploads", "session-profiles");
             Directory.CreateDirectory(_sessionProfilesPath);
@@ -379,6 +381,36 @@ namespace STAR_MUTIMEDIA.Services
                 result.HumanTracking = BuildHumanTrackingState(session, detectionData, session.Stats);
                 result.BehaviorAnalysis = BuildBehaviorAnalysis(detectionData, session.Stats, monitoringState);
                 AppendIntelligenceEvents(session, monitoringState, detectionData, result.BehaviorAnalysis, _eventWriter);
+                if (_runtimeStore != null && session.LastSceneAnalysis?.Entities != null && session.LastSceneAnalysis.Entities.Count > 0)
+                {
+                    var activeZones = _runtimeStore.GetActiveDomainZones();
+                    if (activeZones.Count > 0)
+                    {
+                        var domainEntities = session.LastSceneAnalysis.Entities.Select(e => new STAR.Domain.Vision.DetectedEntity(
+                            e.Category,
+                            e.Label,
+                            e.Confidence,
+                            e.BBox != null ? new STAR.Domain.Geometry.Box2D(e.BBox.X, e.BBox.Y, e.BBox.Width, e.BBox.Height) : new STAR.Domain.Geometry.Box2D(0, 0, 0, 0),
+                            e.Source,
+                            e.TrackId)).ToList();
+                        var zoneAlerts = _runtimeStore.ZoneEvaluator.Evaluate(activeZones, domainEntities);
+                        foreach (var a in zoneAlerts)
+                        {
+                            var incident = _runtimeStore.UpsertIncident(a);
+                            _runtimeStore.PushAlert(new SafetyAlertRecord(incident.Id, a.ZoneId, a.ZoneName, a.Label, a.TrackId, a.Confidence, a.Severity, Advisory: true, Acknowledged: false, DateTime.UtcNow));
+                            _eventWriter?.TryEnqueue(new STAR.Domain.Entities.DetectionEvent
+                            {
+                                DetectionZoneId = a.ZoneId,
+                                EventType = a.EventType,
+                                Severity = a.Severity,
+                                Label = a.Label,
+                                TrackId = a.TrackId,
+                                Confidence = a.Confidence,
+                                OccurredAtUtc = DateTime.UtcNow
+                            });
+                        }
+                    }
+                }
                 result.StageTimings = stageTimings;
                 result.DetectorHealth = GetDetectorHealth(sessionId);
                 if (string.Equals(frameData.ProcessingMode, "scene", StringComparison.OrdinalIgnoreCase))

@@ -1,0 +1,149 @@
+@{
+    ViewData["Title"] = "Event Center";
+}
+
+<div class="star-page-header">
+    <div>
+        <h1>Event Center &amp; STAR Copilot</h1>
+        <p class="text-muted small mb-0">Deduplicated incident lifecycle (Open → Acknowledged → Resolved), evidence-grounded Copilot, and operations reports.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a id="repCsv" class="btn btn-outline-info btn-sm" target="_blank" href="#">Export Report CSV</a>
+        <a id="repJson" class="btn btn-outline-secondary btn-sm" target="_blank" href="#">Export JSON</a>
+    </div>
+</div>
+
+<div class="star-advisory-banner mb-3">
+    <strong>Advisory:</strong> All AI detections, zone incidents, and Copilot summaries are advisory evidence aids and require human verification before operational action.
+</div>
+
+<div class="row g-3">
+    <!-- Left: Filters -->
+    <div class="col-lg-3">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Filters</h2>
+            <div class="d-flex flex-column gap-2">
+                <select id="evStatus" class="form-select form-select-sm">
+                    <option value="">All Statuses</option>
+                    <option value="Open">Open</option>
+                    <option value="Acknowledged">Acknowledged</option>
+                    <option value="Resolved">Resolved</option>
+                </select>
+                <select id="evSeverity" class="form-select form-select-sm">
+                    <option value="">All Severities</option>
+                    <option value="Critical">Critical</option>
+                    <option value="Warning">Warning</option>
+                </select>
+                <input id="evQuery" class="form-control form-control-sm" placeholder="Search zone, label, type…" />
+                <button id="evFilterBtn" type="button" class="btn btn-primary btn-sm">Apply Filters</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Center: Incident Timeline -->
+    <div class="col-lg-5">
+        <div class="star-panel">
+            <h2 class="h6 mb-3">Incidents</h2>
+            <div id="evList"></div>
+        </div>
+    </div>
+
+    <!-- Right: Detail + STAR Copilot -->
+    <div class="col-lg-4">
+        <div class="star-panel mb-3">
+            <h2 class="h6 mb-2">Selected Incident</h2>
+            <div id="evDetail" class="small text-muted">Select an incident from the list to review, acknowledge, or resolve.</div>
+        </div>
+
+        <div class="star-panel">
+            <h2 class="h6 mb-2">STAR Copilot (Evidence-Grounded)</h2>
+            <form id="copForm" class="input-group input-group-sm mb-2">
+                <input id="copInput" class="form-control" placeholder="Ask about open alerts, cameras, detections…" required />
+                <button class="btn btn-info" type="submit">Ask</button>
+            </form>
+            <div id="copOut" class="small"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+(() => {
+    const base = StarClient.getApiBase();
+    document.getElementById('repCsv').href = `${base}/api/v2/reports/summary?format=csv`;
+    document.getElementById('repJson').href = `${base}/api/v2/reports/summary?format=json`;
+    const listBox = document.getElementById('evList');
+    const detailBox = document.getElementById('evDetail');
+    let currentItems = [];
+
+    function showDetail(item) {
+        detailBox.innerHTML = `
+            <div class="mb-2"><strong>${StarClient.esc(item.zoneName)}</strong> · <span class="badge bg-warning text-dark">${StarClient.esc(item.status)}</span></div>
+            <div class="mb-1"><strong>Event:</strong> ${StarClient.esc(item.eventType)} (${StarClient.esc(item.label)}, conf ${(item.confidence * 100).toFixed(0)}%)</div>
+            <div class="mb-2"><strong>Dwell:</strong> ${Number(item.dwellSeconds || 0).toFixed(1)}s · <strong>Last seen:</strong> ${new Date(item.lastSeenUtc).toLocaleTimeString()}</div>
+            <textarea id="evNotes" class="form-control form-control-sm mb-2" rows="2" placeholder="Resolution notes…">${StarClient.esc(item.resolutionNotes || '')}</textarea>
+            <div class="d-flex gap-2">
+                <button id="evAckBtn" type="button" class="btn btn-outline-warning btn-sm">Acknowledge</button>
+                <button id="evResBtn" type="button" class="btn btn-outline-success btn-sm">Resolve</button>
+            </div>`;
+        document.getElementById('evAckBtn').addEventListener('click', async () => {
+            await StarClient.post(`/api/v2/events/${item.id}/acknowledge`, {});
+            load();
+        });
+        document.getElementById('evResBtn').addEventListener('click', async () => {
+            await StarClient.post(`/api/v2/events/${item.id}/resolve`, { resolutionNotes: document.getElementById('evNotes').value });
+            load();
+        });
+    }
+
+    async function load() {
+        listBox.innerHTML = StarClient.skeletonHtml(3);
+        try {
+            const p = new URLSearchParams();
+            const st = document.getElementById('evStatus').value;
+            const sv = document.getElementById('evSeverity').value;
+            const q = document.getElementById('evQuery').value.trim();
+            if (st) p.set('status', st);
+            if (sv) p.set('severity', sv);
+            if (q) p.set('q', q);
+
+            const data = await StarClient.get(`/api/v2/events?${p.toString()}`);
+            currentItems = data.items || [];
+            if (!currentItems.length) {
+                listBox.innerHTML = StarClient.emptyHtml('No incidents match the selected filters.');
+                return;
+            }
+            listBox.innerHTML = currentItems.map((i, idx) => `
+                <button type="button" data-idx="${idx}" class="w-100 text-start p-2 mb-2 rounded border" style="background:var(--bg-soft);border-color:var(--border)!important;color:var(--text-primary);">
+                    <div class="d-flex justify-content-between small">
+                        <strong>${StarClient.esc(i.zoneName)}</strong>
+                        <span class="badge ${i.status === 'Resolved' ? 'bg-success' : (i.status === 'Acknowledged' ? 'bg-info text-dark' : 'bg-warning text-dark')}">${StarClient.esc(i.status)}</span>
+                    </div>
+                    <div class="small text-muted">${StarClient.esc(i.eventType)} · ${StarClient.esc(i.label)} · dwell ${Number(i.dwellSeconds || 0).toFixed(1)}s</div>
+                </button>`).join('');
+            listBox.querySelectorAll('[data-idx]').forEach(b => b.addEventListener('click', () => showDetail(currentItems[Number(b.dataset.idx)])));
+        } catch (err) {
+            listBox.innerHTML = StarClient.errorHtml(err);
+        }
+    }
+
+    document.getElementById('evFilterBtn').addEventListener('click', load);
+    document.getElementById('copForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const out = document.getElementById('copOut');
+        out.innerHTML = StarClient.loadingHtml('Querying live telemetry…');
+        try {
+            const res = await StarClient.post('/api/v2/copilot/ask', { question: document.getElementById('copInput').value.trim() });
+            out.innerHTML = `<div class="p-2 rounded border" style="background:var(--bg-soft);border-color:var(--border)!important;">
+                <div>${StarClient.esc(res.answer)}</div>
+                <div class="text-muted mt-1" style="font-size:0.75rem;">Evidence items: ${res.evidence?.length ?? 0}</div>
+            </div>`;
+        } catch (err) {
+            out.innerHTML = StarClient.errorHtml(err);
+        }
+    });
+
+    load();
+})();
+</script>
+}

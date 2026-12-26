@@ -185,7 +185,8 @@ if (databaseConfigured)
 builder.Services.AddSingleton<IRealTimeDetectionService>(provider =>
 {
     var eventWriter = provider.GetService<IDetectionEventWriter>();
-    return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig, eventWriter);
+    var runtimeStore = provider.GetService<PlatformRuntimeStore>();
+    return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig, eventWriter, runtimeStore);
 });
 
 builder.Services.AddMemoryCache();

@@ -24,6 +24,8 @@ namespace STAR_MUTIMEDIA.Services
     {
         public ConcurrentDictionary<Guid, CameraRecord> Cameras { get; } = new();
         public ConcurrentDictionary<Guid, SafetyZoneRecord> Zones { get; } = new();
+        public ConcurrentDictionary<Guid, ZoneRuleConfig> ZoneRules { get; } = new();
+        public ConcurrentDictionary<Guid, SafetyIncident> Incidents { get; } = new();
         public ConcurrentQueue<SafetyAlertRecord> Alerts { get; } = new();
         public ConcurrentDictionary<Guid, GestureProfileRecord> GestureProfiles { get; } = new();
         public ConcurrentDictionary<Guid, DocumentJobRecord> DocumentJobs { get; } = new();
@@ -102,6 +104,78 @@ namespace STAR_MUTIMEDIA.Services
             if (!found) return false;
             while (Alerts.TryDequeue(out _)) { }
             foreach (var a in updated) Alerts.Enqueue(a);
+            return true;
+        }
+
+        public SafetyIncident UpsertIncident(ZoneAlertCandidate candidate, Guid? cameraId = null)
+        {
+            var camId = cameraId ?? Cameras.Keys.FirstOrDefault();
+            var existing = Incidents.Values.FirstOrDefault(i =>
+                i.ZoneId == candidate.ZoneId &&
+                i.TrackId == candidate.TrackId &&
+                string.Equals(i.EventType, candidate.EventType, StringComparison.OrdinalIgnoreCase) &&
+                i.Status != IncidentStatus.Resolved);
+
+            var now = DateTime.UtcNow;
+            if (existing != null)
+            {
+                var updated = existing with
+                {
+                    LastSeenUtc = now,
+                    DwellSeconds = Math.Max(existing.DwellSeconds, candidate.DwellSeconds),
+                    Confidence = Math.Max(existing.Confidence, candidate.Confidence)
+                };
+                Incidents[existing.Id] = updated;
+                return updated;
+            }
+
+            var created = new SafetyIncident(
+                Id: Guid.NewGuid(),
+                EventType: candidate.EventType,
+                CameraId: camId,
+                ZoneId: candidate.ZoneId,
+                ZoneName: candidate.ZoneName,
+                Label: candidate.Label,
+                TrackId: candidate.TrackId,
+                Confidence: candidate.Confidence,
+                Severity: candidate.Severity,
+                Status: IncidentStatus.Open,
+                FirstSeenUtc: now,
+                LastSeenUtc: now,
+                DwellSeconds: candidate.DwellSeconds,
+                Advisory: true);
+            Incidents[created.Id] = created;
+
+            // Cap in-memory incidents at 500
+            if (Incidents.Count > 500)
+            {
+                var oldest = Incidents.Values.OrderBy(i => i.FirstSeenUtc).FirstOrDefault();
+                if (oldest != null) Incidents.TryRemove(oldest.Id, out _);
+            }
+            return created;
+        }
+
+        public bool AcknowledgeIncident(Guid id, string? actor)
+        {
+            if (!Incidents.TryGetValue(id, out var existing)) return false;
+            Incidents[id] = existing with
+            {
+                Status = IncidentStatus.Acknowledged,
+                AcknowledgedBy = actor ?? "operator",
+                AcknowledgedAtUtc = DateTime.UtcNow
+            };
+            return true;
+        }
+
+        public bool ResolveIncident(Guid id, string? notes)
+        {
+            if (!Incidents.TryGetValue(id, out var existing)) return false;
+            Incidents[id] = existing with
+            {
+                Status = IncidentStatus.Resolved,
+                ResolutionNotes = notes,
+                ResolvedAtUtc = DateTime.UtcNow
+            };
             return true;
         }
 
