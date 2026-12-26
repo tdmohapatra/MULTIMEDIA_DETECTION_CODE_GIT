@@ -210,18 +210,39 @@ jobs:
         run: |
           $apiDir = Resolve-Path "TDM_MULTIMEDIA DOTNET CORE/ImgToText"
           $uiDir = Resolve-Path "TDM_MULTIMEDIA DOTNET CORE/ImgToText_UI"
-          $api = Start-Process dotnet -ArgumentList @("bin/Release/net10.0/STAR_MUTIMEDIA.dll", "--urls", "http://localhost:5078") -WorkingDirectory $apiDir -PassThru
-          $ui = Start-Process dotnet -ArgumentList @("bin/Release/net10.0/ImgToText_UI.dll", "--urls", "http://localhost:5080") -WorkingDirectory $uiDir -PassThru
+          $apiDll = Join-Path $apiDir "bin/Release/net10.0/STAR_MUTIMEDIA.dll"
+          $uiDll = Join-Path $uiDir "bin/Release/net10.0/ImgToText_UI.dll"
+          $env:ASPNETCORE_ENVIRONMENT = "Development"
+          $env:Database__Enabled = "false"
+          $env:DetectionApi__BaseUrl = "http://localhost:5078"
+          $api = Start-Process -FilePath "dotnet" -ArgumentList @("`"$apiDll`"", "--urls", "http://localhost:5078") -WorkingDirectory $apiDir -PassThru
+          $ui = Start-Process -FilePath "dotnet" -ArgumentList @("`"$uiDll`"", "--urls", "http://localhost:5080") -WorkingDirectory $uiDir -PassThru
           try {
-            for ($i = 0; $i -lt 30; $i++) {
+            $apiReady = $false
+            for ($i = 0; $i -lt 40; $i++) {
               try {
-                $r = Invoke-WebRequest -Uri "http://localhost:5080/Dashboard" -UseBasicParsing -TimeoutSec 3
-                if ($r.StatusCode -eq 200) { break }
+                $h = Invoke-WebRequest -Uri "http://localhost:5078/api/detection/health" -UseBasicParsing -TimeoutSec 3
+                if ($h.StatusCode -eq 200) { $apiReady = $true; break }
               } catch { Start-Sleep -Milliseconds 500 }
             }
+            if (-not $apiReady) { throw "API did not become ready at http://localhost:5078" }
+
+            $uiReady = $false
+            for ($i = 0; $i -lt 40; $i++) {
+              try {
+                $r = Invoke-WebRequest -Uri "http://localhost:5080/Dashboard" -UseBasicParsing -TimeoutSec 3
+                if ($r.StatusCode -eq 200) { $uiReady = $true; break }
+              } catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $uiReady) { throw "UI did not become ready at http://localhost:5080" }
+
             Push-Location tests/e2e
-            npx playwright test
-            Pop-Location
+            try {
+              npx playwright test -c playwright.config.mjs
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            } finally {
+              Pop-Location
+            }
           } finally {
             Stop-Process -Id $api.Id -Force -ErrorAction SilentlyContinue
             Stop-Process -Id $ui.Id -Force -ErrorAction SilentlyContinue
