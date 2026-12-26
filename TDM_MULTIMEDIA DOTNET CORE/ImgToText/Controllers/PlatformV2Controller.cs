@@ -757,7 +757,29 @@ public sealed class PlatformV2Controller : ControllerBase
                 isCustom = true
             };
         });
-        return Ok(new { modelsDir, items = builtIn.Concat(custom) });
+        var optionalCatalog = new[]
+        {
+            ("yolov8s", "8.0.0", "ObjectDetection", "ONNX", "ort-dml-1", "[1,3,640,640]", "yolov8s.onnx"),
+            ("yolov8n-pose", "8.0.0", "PoseEstimation", "ONNX", "ort-cpu", "[1,3,640,640]", "yolov8n-pose.onnx"),
+            ("hsemotion-enet-b0", "1.0.0", "ExpressionResearch", "ONNX", "ort-cpu", "[1,3,224,224]", "enet_b0_8_best_afew.onnx"),
+            ("ppe-yolov8", "1.0.0", "PPEDetection", "ONNX", "ort-cpu", "[1,3,640,640]", "ppe-yolov8.onnx")
+        }.Select(x =>
+        {
+            var full = Path.Combine(modelsDir, x.Item7);
+            return new
+            {
+                ModelKey = x.Item1,
+                Version = x.Item2,
+                TaskType = x.Item3,
+                Format = x.Item4,
+                ProviderDefault = x.Item5,
+                InputShapeJson = x.Item6,
+                exists = System.IO.File.Exists(full),
+                sizeBytes = System.IO.File.Exists(full) ? new FileInfo(full).Length : 0,
+                isCustom = true
+            };
+        });
+        return Ok(new { modelsDir, activeYoloFile = _config["Inference:YoloModelFile"] ?? "yolov8n.onnx", items = builtIn.Concat(custom).Concat(optionalCatalog) });
     }
 
     [HttpPost("lab/models")]
