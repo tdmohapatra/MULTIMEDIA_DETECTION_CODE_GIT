@@ -18,6 +18,7 @@ using Microsoft.AspNetCore.Mvc.ApplicationParts;
 using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.EntityFrameworkCore;
 using STAR.Application.Abstractions;
+using STAR.Infrastructure.Caching;
 using STAR.Infrastructure.Persistence;
 using STAR.Infrastructure.Storage;
 using STAR_MUTIMEDIA.Controllers;
@@ -175,6 +176,30 @@ builder.Services.AddSingleton<IRealTimeDetectionService>(provider =>
 {
     var eventWriter = provider.GetService<IDetectionEventWriter>();
     return new RealTimeDetectionService(effectiveTessDataPath, inferenceProviderConfig, eventWriter);
+});
+
+builder.Services.AddMemoryCache();
+builder.Services.Configure<CacheOptions>(options =>
+{
+    builder.Configuration.GetSection(CacheOptions.SectionName).Bind(options);
+    if (!builder.Configuration.GetSection($"{CacheOptions.SectionName}:UseRedis").Exists())
+        options.UseRedis = useRedisSessions;
+    if (string.IsNullOrWhiteSpace(options.ConnectionString))
+        options.ConnectionString = redisConnection ?? string.Empty;
+});
+builder.Services.AddSingleton<MemoryCacheService>();
+builder.Services.AddSingleton<ICacheService>(sp =>
+{
+    var cacheOpts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<CacheOptions>>();
+    var memory = sp.GetRequiredService<MemoryCacheService>();
+    if (cacheOpts.Value.UseRedis && !string.IsNullOrWhiteSpace(cacheOpts.Value.ConnectionString))
+    {
+        return new ResilientRedisCacheService(
+            memory,
+            cacheOpts,
+            sp.GetRequiredService<ILogger<ResilientRedisCacheService>>());
+    }
+    return memory;
 });
 
 // Observability (production-grade logging + memory monitoring)

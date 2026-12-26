@@ -17,17 +17,20 @@ namespace STAR_MUTIMEDIA.Controllers
         private readonly IApplicationLoggingService _logs;
         private readonly IDetectionEventWriter? _eventWriter;
         private readonly IDbContextFactory<StarMultimediaDbContext>? _dbFactory;
+        private readonly ICacheService? _cache;
 
         public SystemMonitoringController(
             IMemoryMonitoringService memory,
             IApplicationLoggingService logs,
             IDetectionEventWriter? eventWriter = null,
-            IDbContextFactory<StarMultimediaDbContext>? dbFactory = null)
+            IDbContextFactory<StarMultimediaDbContext>? dbFactory = null,
+            ICacheService? cache = null)
         {
             _memory = memory;
             _logs = logs;
             _eventWriter = eventWriter;
             _dbFactory = dbFactory;
+            _cache = cache;
         }
 
         [HttpGet("health")]
@@ -91,6 +94,15 @@ namespace STAR_MUTIMEDIA.Controllers
                 databaseEnabled = _dbFactory != null,
                 databaseConnected = connected,
                 eventWriter = _eventWriter?.GetMetrics()
+            });
+        }
+
+        [HttpGet("cache")]
+        public IActionResult Cache()
+        {
+            return Ok(new
+            {
+                metrics = _cache?.GetMetrics()
             });
         }
     }
