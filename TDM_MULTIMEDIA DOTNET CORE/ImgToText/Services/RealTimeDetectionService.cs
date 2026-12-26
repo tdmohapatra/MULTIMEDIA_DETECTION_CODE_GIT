@@ -375,6 +375,20 @@ namespace STAR_MUTIMEDIA.Services
                 result.CapturedText = session.LastDetectedText;
                 result.FaceExpressions = faceExpressions;
                 result.HandGestures = handGestures;
+                if (_runtimeStore != null && handGestures != null && handGestures.Count > 0)
+                {
+                    var topGesture = handGestures.OrderByDescending(g => g.Confidence).FirstOrDefault();
+                    if (topGesture != null)
+                    {
+                        var activated = _runtimeStore.GestureDebouncer.Process(topGesture.Type, topGesture.Confidence);
+                        if (activated != null)
+                        {
+                            var matched = _runtimeStore.GestureProfiles.Values
+                                .FirstOrDefault(p => p.GestureLabel.Equals(activated, StringComparison.OrdinalIgnoreCase));
+                            _runtimeStore.LatestActivatedGesture = (activated, matched?.Command, DateTime.UtcNow);
+                        }
+                    }
+                }
                 result.EyeMovements = eyeMovements;
                 result.VitalMetrics = vitalMetrics;
                 result.MonitoringState = monitoringState;
