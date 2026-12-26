@@ -5,6 +5,30 @@ const apiText = document.getElementById('apiText');
 const liveGest = document.getElementById('liveGest');
 const liveAct = document.getElementById('liveAct');
 
+const mapList = document.getElementById('mapList');
+
+async function loadProfiles() {
+  const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
+  try {
+    const r = await fetch(`${base}/api/v2/gestures/profiles`);
+    if (!r.ok) return;
+    const d = await r.json();
+    const items = d.items || [];
+    mapList.innerHTML = items.length
+      ? items.map(p => `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-top:1px solid #263b5e;">
+          <span><strong>${p.gestureLabel}</strong> → <code>${p.command}</code></span>
+          <button type="button" data-del="${p.id}" style="width:auto;margin:0;padding:1px 6px;background:#ef4444;color:#fff;font-size:10px;">×</button>
+        </div>`).join('')
+      : '<div style="color:#94a3b8;">No gestures mapped.</div>';
+    mapList.querySelectorAll('[data-del]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await fetch(`${base}/api/v2/gestures/profiles/${btn.dataset.del}`, { method: 'DELETE' });
+        loadProfiles();
+      });
+    });
+  } catch { }
+}
+
 async function pollMonitor() {
   const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
   try {
@@ -32,6 +56,7 @@ async function refresh() {
   toggleBtn.style.background = enabled ? '#ef4444' : '#38bdf8';
   toggleBtn.style.color = enabled ? '#ffffff' : '#061220';
   pollMonitor();
+  loadProfiles();
 }
 
 toggleBtn.addEventListener('click', async () => {
@@ -54,6 +79,7 @@ document.getElementById('saveMapBtn').addEventListener('click', async () => {
       body: JSON.stringify({ name: `Ext-${gestureLabel}`, gestureLabel, command, requiredFrames: 3, cooldownMs: 2000 })
     });
     msg.textContent = resp.ok ? `Mapped ${gestureLabel} → ${command}` : `Error ${resp.status}`;
+    if (resp.ok) loadProfiles();
   } catch { msg.textContent = 'API unreachable'; }
 });
 
