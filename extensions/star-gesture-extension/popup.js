@@ -61,5 +61,55 @@ document.getElementById('openAppBtn').addEventListener('click', () => {
   chrome.tabs.create({ url: 'http://localhost:5080/Dashboard' });
 });
 
+// Mini live camera inside extension popup
+const camBtn = document.getElementById('camBtn');
+const camVideo = document.getElementById('extCamVideo');
+let camStream = null;
+let camTimer = null;
+const camSession = `ext-${Math.random().toString(36).slice(2, 10)}`;
+
+function stopExtCam() {
+  if (camTimer) { clearInterval(camTimer); camTimer = null; }
+  if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+  camVideo.srcObject = null;
+  camVideo.style.display = 'none';
+  camBtn.textContent = 'Open Camera';
+}
+
+camBtn.addEventListener('click', async () => {
+  if (camStream) { stopExtCam(); return; }
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    camVideo.srcObject = camStream;
+    camVideo.style.display = 'block';
+    camBtn.textContent = 'Close Camera';
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 180;
+    const ctx = c.getContext('2d');
+    camTimer = setInterval(async () => {
+      if (!camStream || !camVideo.videoWidth) return;
+      ctx.drawImage(camVideo, 0, 0, c.width, c.height);
+      const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
+      try {
+        await fetch(`${base}/api/Detection/process-frame`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: camSession,
+            frameNumber: Date.now(),
+            processingMode: 'standard',
+            imageData: c.toDataURL('image/jpeg', 0.7),
+            returnAnnotatedImage: false
+          })
+        });
+      } catch { }
+    }, 350);
+  } catch {
+    liveGest.textContent = 'Camera Blocked';
+  }
+});
+
+window.addEventListener('unload', stopExtCam);
+
 refresh();
 setInterval(pollMonitor, 1000);
