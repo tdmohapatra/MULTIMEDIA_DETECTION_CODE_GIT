@@ -681,11 +681,19 @@ public sealed class PlatformV2Controller : ControllerBase
     }
 
     [HttpPost("gestures/camera/start")]
-    public IActionResult StartBackendCamera([FromQuery] int device = 0)
+    public IActionResult StartBackendCamera([FromQuery] int device = 0, [FromQuery] string? mode = null)
     {
         if (_bgCamera == null) return StatusCode(503, new { error = "Backend camera service unavailable." });
-        _bgCamera.Start(device);
-        return Ok(new { running = _bgCamera.IsRunning, error = _bgCamera.LastError });
+        _bgCamera.Start(device, mode);
+        return Ok(new { running = _bgCamera.IsRunning, mode = _bgCamera.ProcessingMode, error = _bgCamera.LastError });
+    }
+
+    [HttpPost("gestures/camera/mode")]
+    public IActionResult SetBackendCameraMode([FromQuery] string mode = "gesture")
+    {
+        if (_bgCamera == null) return StatusCode(503, new { error = "Backend camera service unavailable." });
+        _bgCamera.ProcessingMode = string.IsNullOrWhiteSpace(mode) ? "gesture" : mode.Trim();
+        return Ok(new { running = _bgCamera.IsRunning, mode = _bgCamera.ProcessingMode });
     }
 
     [HttpPost("gestures/camera/stop")]

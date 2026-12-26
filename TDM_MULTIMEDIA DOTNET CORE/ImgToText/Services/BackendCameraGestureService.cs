@@ -25,12 +25,15 @@ public sealed class BackendCameraGestureService : IDisposable
 
     public bool IsRunning => _isRunning;
     public string? LastError => _lastError;
+    public string ProcessingMode { get; set; } = "gesture";
     public byte[]? GetLatestJpeg() => _latestJpeg;
 
-    public bool Start(int deviceIndex = 0)
+    public bool Start(int deviceIndex = 0, string? mode = null)
     {
         lock (_lock)
         {
+            if (!string.IsNullOrWhiteSpace(mode))
+                ProcessingMode = mode.Trim();
             if (_isRunning) return true;
             _lastError = null;
             _cts = new CancellationTokenSource();
@@ -107,7 +110,7 @@ public sealed class BackendCameraGestureService : IDisposable
                             {
                                 SessionId = sessionId,
                                 FrameNumber = fn,
-                                ProcessingMode = "standard",
+                                ProcessingMode = ProcessingMode,
                                 ImageData = b64,
                                 ReturnAnnotatedImage = false
                             }).ConfigureAwait(false);

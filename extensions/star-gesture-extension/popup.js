@@ -117,11 +117,22 @@ function stopPreviewLoop() {
 
 camBtn.addEventListener('click', async () => {
   const base = (apiInput.value.trim() || 'http://localhost:5078').replace(/\/$/, '');
+  const modeEl = document.getElementById('modelMode');
+  const saved = await chrome.storage.local.get(['starModelMode']);
+  if (modeEl && saved.starModelMode) modeEl.value = saved.starModelMode;
+  const mode = modeEl ? modeEl.value : 'gesture';
+  if (modeEl) {
+    modeEl.onchange = async () => {
+      const m = modeEl.value;
+      await chrome.storage.local.set({ starModelMode: m });
+      await fetch(`${base}/api/v2/gestures/camera/mode?mode=${encodeURIComponent(m)}`, { method: 'POST' }).catch(() => {});
+    };
+  }
   if (camTimer) {
     await fetch(`${base}/api/v2/gestures/camera/stop`, { method: 'POST' }).catch(() => {});
     stopPreviewLoop();
   } else {
-    await fetch(`${base}/api/v2/gestures/camera/start`, { method: 'POST' }).catch(() => {});
+    await fetch(`${base}/api/v2/gestures/camera/start?mode=${encodeURIComponent(mode)}`, { method: 'POST' }).catch(() => {});
     startPreviewLoop(base);
   }
 });

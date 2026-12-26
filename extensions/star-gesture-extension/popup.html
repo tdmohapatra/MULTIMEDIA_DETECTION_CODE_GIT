@@ -137,7 +137,14 @@
             <div id="liveAct" class="act" style="font-size:10px;">—</div>
           </div>
         </div>
-        <button id="camBtn" class="btn-sec" style="margin-top:0;padding:5px;" type="button">Open Camera</button>
+        <div style="display:flex;gap:4px;align-items:center;">
+          <select id="modelMode" title="AI Model Mode" style="flex:1;padding:4px 6px;font-size:10px;">
+            <option value="gesture">Gesture Only (Fast)</option>
+            <option value="standard">Standard (All)</option>
+            <option value="high_accuracy">High Accuracy</option>
+          </select>
+          <button id="camBtn" class="btn-sec" style="margin-top:0;padding:5px 8px;width:auto;" type="button">Open Camera</button>
+        </div>
       </div>
     </div>
   </div>
