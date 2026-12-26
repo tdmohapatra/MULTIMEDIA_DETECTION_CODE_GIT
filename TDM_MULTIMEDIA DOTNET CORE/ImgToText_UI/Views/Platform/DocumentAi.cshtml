@@ -55,6 +55,22 @@
 (() => {
     const jobsList = document.getElementById('docJobsList');
     const uploadStatus = document.getElementById('docUploadStatus');
+    const dropZone = document.getElementById('docDropZone');
+    const fileInput = document.getElementById('docFiles');
+
+    if (dropZone && fileInput) {
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = 'var(--accent)'; });
+        dropZone.addEventListener('dragleave', () => { dropZone.style.borderColor = 'var(--border)'; });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.style.borderColor = 'var(--border)';
+            if (e.dataTransfer?.files?.length) {
+                fileInput.files = e.dataTransfer.files;
+                dropZone.textContent = `${e.dataTransfer.files.length} file(s) ready — click Run OCR`;
+            }
+        });
+    }
 
     async function loadJobs() {
         jobsList.innerHTML = StarClient.loadingHtml('Loading OCR jobs…');
