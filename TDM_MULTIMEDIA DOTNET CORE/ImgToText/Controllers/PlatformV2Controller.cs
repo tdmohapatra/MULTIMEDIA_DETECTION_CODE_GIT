@@ -630,11 +630,11 @@ public sealed class PlatformV2Controller : ControllerBase
 
         var gesture = RealTimeDetectionService.InferGestureFromLandmarkHeuristics(hand);
         var activated = _store.GestureDebouncer.Process(gesture.Type, gesture.Confidence);
-        if (activated != null)
-            _store.LatestActivatedGesture = (activated, DateTime.UtcNow);
         var matchedProfile = activated != null
             ? _store.GestureProfiles.Values.FirstOrDefault(p => p.GestureLabel.Equals(activated, StringComparison.OrdinalIgnoreCase))
             : null;
+        if (activated != null)
+            _store.LatestActivatedGesture = (activated, matchedProfile?.Command, DateTime.UtcNow);
         return Ok(new
         {
             gesture = gesture.Type,
@@ -649,8 +649,23 @@ public sealed class PlatformV2Controller : ControllerBase
     {
         var guard = CheckAccess(AuthTokenService.RoleViewer, AuthTokenService.RoleOperator, AuthTokenService.RoleResearcher, AuthTokenService.RoleAdmin);
         if (guard != null) return guard;
-        var (g, at) = _store.LatestActivatedGesture;
-        return Ok(new { gesture = g, activatedAtUtc = at });
+        var (g, cmd, at) = _store.LatestActivatedGesture;
+        return Ok(new { gesture = g, command = cmd, activatedAtUtc = at });
+    }
+
+    [HttpPost("gestures/extension-heartbeat")]
+    public IActionResult ExtensionHeartbeat()
+    {
+        _store.LastExtensionHeartbeatUtc = DateTime.UtcNow;
+        return Ok(new { connected = true, serverTimeUtc = _store.LastExtensionHeartbeatUtc });
+    }
+
+    [HttpGet("gestures/extension-status")]
+    public IActionResult ExtensionStatus()
+    {
+        var last = _store.LastExtensionHeartbeatUtc;
+        var connected = last.HasValue && (DateTime.UtcNow - last.Value) < TimeSpan.FromSeconds(6);
+        return Ok(new { connected, lastSeenUtc = last });
     }
 
     // ==================== PHASE 10: STAR SAFETY MONITOR ====================

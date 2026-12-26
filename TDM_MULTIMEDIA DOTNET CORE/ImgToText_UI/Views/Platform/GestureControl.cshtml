@@ -5,9 +5,13 @@
 <div class="star-page-header">
     <div>
         <h1>STAR Gesture Control</h1>
-        <p class="text-muted small mb-0">Scale-invariant 21-point hand landmark classification, consecutive-frame smoothing, cooldown debouncing, and touchless navigation.</p>
+        <p class="text-muted small mb-0">21-point hand landmark classification, browser action mapping, floating palm HUD, and two-way extension sync.</p>
     </div>
-    <a class="btn btn-outline-info btn-sm" href="/ModelCanvas">Live MediaPipe Hands Canvas</a>
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <span id="gestExtBadge" class="star-status-pill">Extension: Checking…</span>
+        <button id="gestHudBtn" type="button" class="btn btn-outline-info btn-sm">Show Floating Palm HUD</button>
+        <a class="btn btn-outline-secondary btn-sm" href="/ModelCanvas">Full Model Canvas</a>
+    </div>
 </div>
 
 <div class="row g-3">
@@ -29,9 +33,9 @@
         </div>
 
         <div class="star-panel">
-            <h2 class="h6 mb-3">Add Custom Gesture Command</h2>
+            <h2 class="h6 mb-3">Add Gesture &amp; Browser Action</h2>
             <form id="gestCreateForm" class="d-flex flex-column gap-2">
-                <input id="gName" class="form-control form-control-sm" placeholder="Profile name (e.g. GoAnalytics)" required />
+                <input id="gName" class="form-control form-control-sm" placeholder="Profile name (e.g. ScrollDown)" required />
                 <select id="gLabel" class="form-select form-select-sm">
                     <option value="OpenPalm">OpenPalm</option>
                     <option value="Fist">Fist</option>
@@ -39,17 +43,52 @@
                     <option value="Victory">Victory</option>
                     <option value="ThumbsUp">ThumbsUp</option>
                 </select>
-                <input id="gCmd" class="form-control form-control-sm" placeholder="Command (e.g. navigate:/Analytics)" required />
-                <button type="submit" class="btn btn-outline-info btn-sm align-self-start">Create Profile</button>
+                <select id="gCmd" class="form-select form-select-sm">
+                    <optgroup label="Browser Actions (Extension)">
+                        <option value="browser:scroll_down">Browser: Scroll Down</option>
+                        <option value="browser:scroll_up">Browser: Scroll Up</option>
+                        <option value="browser:new_tab">Browser: New Tab</option>
+                        <option value="browser:close_tab">Browser: Close Active Tab</option>
+                        <option value="browser:next_tab">Browser: Next Tab</option>
+                        <option value="browser:prev_tab">Browser: Previous Tab</option>
+                        <option value="browser:back">Browser: Back</option>
+                        <option value="browser:forward">Browser: Forward</option>
+                        <option value="browser:refresh">Browser: Refresh Page</option>
+                        <option value="browser:zoom_in">Browser: Zoom In</option>
+                        <option value="browser:zoom_out">Browser: Zoom Out</option>
+                        <option value="browser:zoom_reset">Browser: Zoom Reset (100%)</option>
+                    </optgroup>
+                    <optgroup label="STAR App Actions">
+                        <option value="navigate:/VisionAI">STAR: Open Vision AI</option>
+                        <option value="navigate:/SecurityMonitor">STAR: Open Security Monitor</option>
+                        <option value="navigate:/DocumentAI">STAR: Open Document AI</option>
+                        <option value="command:pause">STAR: Pause Capture</option>
+                        <option value="command:select">STAR: Select Item</option>
+                    </optgroup>
+                </select>
+                <button type="submit" class="btn btn-outline-info btn-sm align-self-start">Add Gesture Mapping</button>
             </form>
         </div>
     </div>
 
     <div class="col-lg-7">
         <div class="star-panel">
-            <h2 class="h6 mb-3">Configured Gesture Profiles</h2>
+            <h2 class="h6 mb-3">Registered Gesture Mappings</h2>
             <div id="gestList"></div>
         </div>
+    </div>
+</div>
+
+<!-- Floating Palm & Gesture Mini-HUD -->
+<div id="gestFloatingHud" class="star-panel shadow-lg" style="position:fixed;right:18px;bottom:72px;width:270px;z-index:2050;padding:10px;" hidden>
+    <div id="gestHudHead" class="d-flex justify-content-between align-items-center mb-2" style="cursor:move;">
+        <strong class="small">Live Palm &amp; Gesture</strong>
+        <button id="gestHudClose" type="button" class="btn btn-sm btn-outline-secondary py-0 px-1">×</button>
+    </div>
+    <canvas id="gestHudCanvas" width="248" height="130" class="w-100 rounded border mb-2" style="background:#050a14;border-color:var(--border)!important;"></canvas>
+    <div class="small">
+        <div><strong>Gesture:</strong> <span id="gestHudName">—</span></div>
+        <div><strong>Action:</strong> <code id="gestHudAction">—</code></div>
     </div>
 </div>
 
@@ -58,9 +97,42 @@
 (() => {
     const list = document.getElementById('gestList');
     const calMsg = document.getElementById('gestCalMsg');
+    const extBadge = document.getElementById('gestExtBadge');
+    const hud = document.getElementById('gestFloatingHud');
+    const hudCanvas = document.getElementById('gestHudCanvas');
+    const hudCtx = hudCanvas.getContext('2d');
+    let extTimer = null;
+
+    function drawHudIdle() {
+        hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+        hudCtx.fillStyle = '#94a3b8';
+        hudCtx.font = '11px sans-serif';
+        hudCtx.fillText('Open /ModelCanvas or Extension Camera', 14, 62);
+        hudCtx.fillText('to stream live 21-pt palm landmarks.', 22, 80);
+    }
+
+    async function refreshExtensionAndLatest() {
+        try {
+            const [ext, latest] = await Promise.all([
+                StarClient.get('/api/v2/gestures/extension-status'),
+                StarClient.get('/api/v2/gestures/latest')
+            ]);
+            if (ext.connected) {
+                extBadge.className = 'star-status-pill star-status-ok';
+                extBadge.textContent = '● Extension Connected';
+            } else {
+                extBadge.className = 'star-status-pill';
+                extBadge.textContent = '○ Extension Not Detected';
+            }
+            if (latest.gesture) {
+                document.getElementById('gestHudName').textContent = latest.gesture;
+                document.getElementById('gestHudAction').textContent = latest.command || '—';
+            }
+        } catch { }
+    }
 
     async function load() {
-        list.innerHTML = StarClient.loadingHtml();
+        list.innerHTML = StarClient.skeletonHtml(3);
         try {
             const data = await StarClient.get('/api/v2/gestures/profiles');
             if (data.calibration) {
@@ -69,7 +141,7 @@
             }
             if (!data.items?.length) { list.innerHTML = StarClient.emptyHtml('No gesture profiles configured.'); return; }
             list.innerHTML = `<div class="table-responsive"><table class="table table-sm small mb-0">
-                <thead><tr><th>Name</th><th>Gesture</th><th>Command</th><th>Frames / Cooldown</th><th></th></tr></thead>
+                <thead><tr><th>Name</th><th>Gesture</th><th>Action</th><th>Frames / Cooldown</th><th></th></tr></thead>
                 <tbody>${data.items.map(p => `<tr>
                     <td><strong>${StarClient.esc(p.name)}</strong></td>
                     <td><span class="badge bg-info text-dark">${StarClient.esc(p.gestureLabel)}</span></td>
@@ -101,16 +173,24 @@
         await StarClient.post('/api/v2/gestures/profiles', {
             name: document.getElementById('gName').value.trim(),
             gestureLabel: document.getElementById('gLabel').value,
-            command: document.getElementById('gCmd').value.trim(),
+            command: document.getElementById('gCmd').value,
             requiredFrames: Number(document.getElementById('gestReqFrames').value),
             cooldownMs: Number(document.getElementById('gestCooldown').value)
         });
         document.getElementById('gName').value = '';
-        document.getElementById('gCmd').value = '';
         load();
     });
 
+    document.getElementById('gestHudBtn').addEventListener('click', () => {
+        hud.hidden = !hud.hidden;
+        if (!hud.hidden) drawHudIdle();
+    });
+    document.getElementById('gestHudClose').addEventListener('click', () => { hud.hidden = true; });
+
     load();
+    refreshExtensionAndLatest();
+    extTimer = setInterval(refreshExtensionAndLatest, 2500);
+    window.__spaTeardown = () => { if (extTimer) clearInterval(extTimer); };
 })();
 </script>
 }
