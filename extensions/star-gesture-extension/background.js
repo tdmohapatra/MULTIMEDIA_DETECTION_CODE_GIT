@@ -69,7 +69,14 @@ async function pollOnce() {
   const base = apiUrl.replace(/\/$/, '');
 
   try {
-    await fetch(`${base}/api/v2/gestures/extension-heartbeat`, { method: 'POST' });
+    await fetch(`${base}/api/v2/gestures/extension-heartbeat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        extensionId: chrome.runtime.id,
+        browser: navigator.userAgent.includes('Edg/') ? 'Edge' : 'Chrome'
+      })
+    });
     const resp = await fetch(`${base}/api/v2/gestures/latest`);
     if (!resp.ok) return;
     const data = await resp.json();
@@ -79,12 +86,6 @@ async function pollOnce() {
     }
   } catch { }
 }
-
-chrome.runtime.onInstalled.addListener(() => {
-  if (chrome.sidePanel?.setPanelBehavior) {
-    chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
-  }
-});
 
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === 'STAR_GESTURE_TOGGLE') {
