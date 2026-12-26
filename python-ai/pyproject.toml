@@ -1,0 +1,17 @@
+[project]
+name = "star-python-ai"
+version = "2.0.0"
+description = "STAR MULTIMEDIA v2.0 Python AI/ML Sidecar Service (FastAPI + ONNX Runtime)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
