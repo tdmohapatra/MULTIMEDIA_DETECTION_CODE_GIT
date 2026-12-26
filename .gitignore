@@ -375,3 +375,5 @@ python-ai/.venv/
 .ruff_cache/
 __pycache__/
 *.py[cod]
+
+logs/
